@@ -1,0 +1,26 @@
+# Private visual-companion session keys and local mockups
+.superpowers/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+
+# Isolated implementation/runtime workspaces
+.worktrees/
+.tools/
+
+# Dependencies, builds and generated test output
+node_modules/
+.next/
+coverage/
+playwright-report/
+test-results/
+
+# Local assets, database exports and backups
+storage/
+backups/
+*.sql
+!drizzle/**/*.sql
+*.sql.gz
+
