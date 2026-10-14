@@ -1,0 +1,2 @@
+ALTER TABLE `request_quote` DROP CONSTRAINT `quote_total_known`;--> statement-breakpoint
+ALTER TABLE `request_quote` ADD CONSTRAINT `quote_total_known` CHECK ((`request_quote`.`total_minor` IS NULL AND (`request_quote`.`shipping_minor` IS NULL OR `request_quote`.`tax_minor` IS NULL)) OR (`request_quote`.`shipping_minor` IS NOT NULL AND `request_quote`.`tax_minor` IS NOT NULL AND `request_quote`.`total_minor` IS NOT NULL AND `request_quote`.`total_minor` = `request_quote`.`merchandise_minor` + `request_quote`.`shipping_minor` + `request_quote`.`tax_minor`));

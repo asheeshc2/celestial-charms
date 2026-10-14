@@ -1,0 +1,25 @@
+name: celestial-charms-foundation
+services:
+  mysql-test:
+    image: mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql-root
+      MYSQL_DATABASE: celestial_charms_integration_test
+      MYSQL_USER: cc_test
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql-test
+    secrets: [mysql-root, mysql-test]
+    ports: ["127.0.0.1:3318:3306"]
+    volumes: [mysql-test-data:/var/lib/mysql]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_as_cs", "--default-time-zone=+00:00"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+secrets:
+  mysql-root:
+    file: ./.tools/secrets/mysql-root
+  mysql-test:
+    file: ./.tools/secrets/mysql-test
+volumes:
+  mysql-test-data:

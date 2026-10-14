@@ -1,0 +1,1 @@
+export default function Page() { return <main style={{ maxWidth: 800, margin: '4rem auto', padding: '2rem' }}><h1 style={{ color: '#142c25', fontFamily: 'Georgia, serif' }}>Celestial Charms</h1><p>Development foundation only. The store is not open and no products, payments or bookings are available.</p></main>; }

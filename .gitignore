@@ -16,6 +16,8 @@ node_modules/
 coverage/
 playwright-report/
 test-results/
+*.tsbuildinfo
+next-env.d.ts
 
 # Local assets, database exports and backups
 storage/

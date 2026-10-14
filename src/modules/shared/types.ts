@@ -1,0 +1,11 @@
+export const ROLES = ['OWNER', 'CATALOG_MANAGER', 'REQUEST_MANAGER'] as const;
+export type Role = typeof ROLES[number];
+export type Actor = { id: string; roles: Role[] };
+export const FULFILLMENT_MODES = ['READY_STOCK', 'MADE_TO_ORDER', 'SOURCED_ON_REQUEST'] as const;
+export type FulfillmentMode = typeof FULFILLMENT_MODES[number];
+export const PUBLICATION_STATES = ['DRAFT', 'PUBLISHED', 'ARCHIVED'] as const;
+export type PublicationState = typeof PUBLICATION_STATES[number];
+export const REQUEST_STATUSES = ['AWAITING_REVIEW', 'IN_REVIEW', 'QUOTED', 'DECLINED', 'CANCELLED'] as const;
+export type RequestStatus = typeof REQUEST_STATUSES[number];
+export type Money = { currency: 'INR'; amountMinor: number };
+export const LIMITS = Object.freeze({ cartQuantityMin: 1, cartQuantityMax: 99, cartLinesMax: 50, balanceMax: 1_000_000, priceMinorMax: 1_000_000_000, noteBytesMax: 2_000, imageBytesMax: 10 * 1024 * 1024, imagePixelsMax: 24_000_000 });
