@@ -12,7 +12,7 @@ for name in ('mysql-root', 'mysql-test'):
 password = (secret_dir / 'mysql-test').read_text()
 path = root / '.env.test.local'
 if not path.exists():
-    path.write_text('TEST_PURPOSE=celestial-charms-foundation\nTEST_DATABASE_URL=mysql://cc_test:' + password + '@127.0.0.1:3318/celestial_charms_integration_test\nE2E_DATABASE_NAME=celestial_charms_e2e_test\nAUTH_SECRET=' + secrets.token_hex(32) + '\nREVIEW_TOKEN_SECRET=' + secrets.token_hex(32) + '\n')
+    path.write_text('TEST_PURPOSE=celestial-charms-foundation\nTEST_DATABASE_URL=mysql://cc_test:' + password + '@127.0.0.1:3318/celestial_charms_integration_test\nE2E_DATABASE_URL=mysql://cc_test:' + password + '@127.0.0.1:3318/celestial_charms_e2e_test\nAUTH_SECRET=' + secrets.token_hex(32) + '\nREVIEW_TOKEN_SECRET=' + secrets.token_hex(32) + '\n')
     path.chmod(0o600)
 dev_secret = secret_dir / 'mysql-dev'
 if not dev_secret.exists():
