@@ -93,8 +93,23 @@ const noDeprecated = {
               : root)
           );
         }
-        if (definition.type === "Variable")
-          return apiPath(definition.node.init, seen);
+        if (definition.type === "Variable") {
+          const root = apiPath(definition.node.init, seen);
+          if (definition.node.id.type === "Identifier") return root;
+          if (definition.node.id.type === "ObjectPattern") {
+            const property = definition.node.id.properties.find(
+              (property) =>
+                property.type === "Property" &&
+                property.value === definition.name,
+            );
+            const key =
+              property &&
+              (!property.computed || property.key.type === "Literal")
+                ? nameOf(property.key)
+                : undefined;
+            return root && typeof key === "string" ? `${root}.${key}` : undefined;
+          }
+        }
         return;
       }
       if (node.type === "MemberExpression") {
@@ -111,7 +126,8 @@ const noDeprecated = {
       if (
         node.type === "CallExpression" &&
         node.callee.type === "Identifier" &&
-        node.callee.name === "require"
+        node.callee.name === "require" &&
+        !binding(node.callee)
       )
         return modules[node.arguments[0]?.value];
     }
