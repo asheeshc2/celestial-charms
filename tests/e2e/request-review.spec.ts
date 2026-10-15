@@ -45,6 +45,67 @@ test('private queue, detail, reviewed quote, version history and conflict refres
   expect((await db.select().from(inventoryBalance).where(eq(inventoryBalance.variantId, f.catalog.variantId)))[0].quantity).toBe(5);
   await stale.close();
 });
+test('history navigation reaches older quote versions and events without changing latest editor defaults', async ({ page }) => {
+  const f = await fixture();
+  await login(page, 'REQUEST_MANAGER');
+  const headers = { origin: 'http://127.0.0.1:3101' };
+  const base = `/api/admin/requests/${f.id}`;
+  expect((await page.request.post(`${base}/transition`, { headers, data: { expectedVersion: 1, to: 'IN_REVIEW' } })).status()).toBe(200);
+  for (let version = 1; version <= 27; version++) {
+    const response = await page.request.post(`${base}/quote`, { headers, data: { expectedVersion: version + 1, quote: { lines: [{ requestItemId: f.itemId, quantity: 1, unitPriceMinor: version }], shippingMinor: null, taxMinor: null, taxReviewed: false, note: `revision ${version}` } } });
+    expect(response.status(), await response.text()).toBe(200);
+  }
+  await page.goto(`/admin/requests/${f.id}`);
+  const history = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Quote history' }) });
+  await expect(history.getByText('Private note: revision 27', { exact: true })).toBeVisible();
+  await expect(history.getByText('Private note: revision 1', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Unit price (INR minor units)')).toHaveValue('27');
+  const initial = await page.request.get(base);
+  expect(initial.headers()['cache-control']).toContain('no-store');
+  expect((await initial.json()).data.quotes).toHaveLength(25);
+  await page.getByRole('button', { name: 'Older quotes' }).click();
+  await expect(history.getByText('Private note: revision 1', { exact: true })).toBeVisible();
+  await expect(history.getByText('Private note: revision 27', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('Unit price (INR minor units)')).toHaveValue('27');
+  const events = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Review events' }) });
+  await expect(events.locator('li').filter({ hasText: /Private note: revision 1$/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Older events' }).click();
+  await expect(events.locator('li').filter({ hasText: /Private note: revision 1$/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Newest events' }).click();
+  await expect(events.locator('li').filter({ hasText: /Private note: revision 27$/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Newest quotes' }).click();
+  await expect(history.getByText('Private note: revision 27', { exact: true })).toBeVisible();
+});
+test('private quote note reports UTF-8 bytes and prevents an oversized save', async ({ page }) => {
+  const f = await fixture(); await login(page, 'REQUEST_MANAGER');
+  await page.goto(`/admin/requests/${f.id}`);
+  await page.getByRole('button', { name: 'Begin review' }).click();
+  await expect(page.getByRole('status')).toContainText('Review updated');
+  await page.getByLabel('Private quote note').fill('星'.repeat(700));
+  await expect(page.getByText('2100/2000 UTF-8 bytes')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save quote' })).toBeDisabled();
+  await page.getByLabel('Private quote note').fill('星'.repeat(600));
+  await expect(page.getByRole('button', { name: 'Save quote' })).toBeEnabled();
+  await page.getByLabel('Private review note').fill('星'.repeat(700));
+  await expect(page.getByText('2100/2000 UTF-8 bytes')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Decline' })).toBeDisabled();
+});
+test('queue reaches the second page and returns without losing private detail access', async ({ page }) => {
+  await fixture();
+  await db.insert(orderRequest).values(Array.from({ length: 26 }, (_, n) => {
+    const id = randomUUID();
+    return { id, reference: `CC-extra-${n}`, submissionKey: id, fingerprint: id, contactName: `Synthetic ${n}`, email: 'buyer@example.test', phone: '9999999999', state: 'KA', pinCode: '560001', policyVersion: 'test' };
+  }));
+  await login(page, 'REQUEST_MANAGER'); await page.goto('/admin/requests');
+  await expect(page.locator('tbody tr')).toHaveCount(25);
+  await page.getByRole('link', { name: 'Next requests' }).click();
+  await expect(page).toHaveURL(/page=2/);
+  await expect(page.locator('tbody tr')).toHaveCount(2);
+  await page.locator('tbody tr').first().getByRole('link', { name: 'Review' }).click();
+  await expect(page.getByText('buyer@example.test')).toBeVisible();
+  await page.getByRole('link', { name: 'Request queue' }).click();
+  await expect(page.locator('tbody tr')).toHaveCount(25);
+});
 test('anonymous and catalog staff cannot read guessed request contacts through page or API; no public GET', async ({ page, request }) => {
   const f = await fixture();
   const api = await request.get(`/api/admin/requests/${f.id}`); expect(api.status()).toBe(401); expect(api.headers()['cache-control']).toContain('no-store'); expect(await api.text()).not.toContain('buyer@example.test');

@@ -58,9 +58,36 @@ it('quotes preserve historical line prices, unknown totals, and a coherent event
   const history = await getRequestDetail(db, f.actor, f.id);
   expect(history?.quotes.map(q => q.items[0].unitPriceMinor)).toEqual([15000, 12345]);
   expect(history?.quotes.map(q => q.version)).toEqual([2, 1]);
-  expect(history?.events.map(e => e.requestVersion)).toEqual([2, 3, 4, 5]);
+  expect(history?.events.map(e => e.requestVersion)).toEqual([5, 4, 3, 2]);
   expect(await db.select().from(auditEvent)).toHaveLength(4);
   expect((await db.select().from(inventoryBalance))[0].quantity).toBe(5);
+});
+it('bounds quote and event history while every older version remains reachable and editor uses latest', async () => {
+  const f = await fixture();
+  await transitionRequest(db, f.actor, { requestId: f.id, expectedVersion: 1, to: 'IN_REVIEW' });
+  for (let version = 1; version <= 57; version++) {
+    await saveQuote(db, f.actor, { requestId: f.id, expectedVersion: version + 1, quote: { ...f.quote, lines: [{ requestItemId: f.itemId, quantity: 1, unitPriceMinor: version }], note: `revision ${version}` } });
+  }
+  const allQuotes: number[] = [], allEvents: number[] = [];
+  let quoteBefore: number | undefined, eventBefore: string | undefined;
+  for (let page = 0; page < 4; page++) {
+    const detail = await getRequestDetail(db, f.actor, f.id, { quoteBefore, eventBefore });
+    expect(detail).not.toBeNull();
+    expect(detail!.quotes.length).toBeLessThanOrEqual(25);
+    expect(detail!.events.length).toBeLessThanOrEqual(25);
+    expect(detail!.latestQuote).toMatchObject({ version: page === 0 ? 57 : 58, items: [{ unitPriceMinor: page === 0 ? 57 : 58 }] });
+    expect(detail!.quotes.every(q => q.items.length === 1)).toBe(true);
+    allQuotes.push(...detail!.quotes.map(q => q.version));
+    allEvents.push(...detail!.events.map(e => e.requestVersion));
+    quoteBefore = detail!.quoteHistory.nextCursor ?? undefined;
+    eventBefore = detail!.eventHistory.nextCursor ?? undefined;
+    if (page === 0) await saveQuote(db, f.actor, { requestId: f.id, expectedVersion: 59, quote: { ...f.quote, lines: [{ requestItemId: f.itemId, quantity: 1, unitPriceMinor: 58 }] } });
+    if (!detail!.quoteHistory.hasMore && !detail!.eventHistory.hasMore) break;
+  }
+  expect(allQuotes).toEqual(Array.from({ length: 57 }, (_, index) => 57 - index));
+  expect(allEvents).toEqual(Array.from({ length: 58 }, (_, index) => 59 - index));
+  await fails(() => getRequestDetail(db, f.catalog, f.id, { quoteBefore: 25 }), 'FORBIDDEN');
+  await fails(() => getRequestDetail(db, f.actor, f.id, { eventBefore: 'invalid' }), 'VALIDATION');
 });
 it('rejects mismatched item, quantity, missing sourced price, invalid tax and stale version without partial writes', async () => {
   const f = await fixture();
@@ -99,6 +126,22 @@ it('terminal reopen is OWNER-only, reasoned and audited; invalid paid or fulfill
   expect(await reopenRequest(db, f.owner, { requestId: f.id, expectedVersion: 2, reason: 'Buyer requested revised review' })).toEqual({ version: 3, status: 'IN_REVIEW' });
   expect((await db.select().from(requestEvent)).find(event => event.requestVersion === 3)).toMatchObject({ fromStatus: 'DECLINED', toStatus: 'IN_REVIEW', notes: 'Buyer requested revised review' });
   expect((await db.select().from(auditEvent)).find(event => event.action === 'REQUEST_REOPEN')).toMatchObject({ action: 'REQUEST_REOPEN', actorId: f.owner.id });
+});
+it('audit failure rolls back both terminal transition and owner reopen', async () => {
+  const f = await fixture();
+  try {
+    await db.execute(sql`ALTER TABLE audit_event ADD CONSTRAINT cc_test_reject_transition CHECK (action <> 'REQUEST_TRANSITION')`);
+    await expect(transitionRequest(db, f.actor, { requestId: f.id, expectedVersion: 1, to: 'DECLINED' })).rejects.toThrow();
+    expect((await db.select().from(orderRequest).where(eq(orderRequest.id, f.id)))[0]).toMatchObject({ version: 1, status: 'AWAITING_REVIEW' });
+    expect(await db.select().from(requestEvent)).toHaveLength(0);
+  } finally { await db.execute(sql`ALTER TABLE audit_event DROP CHECK cc_test_reject_transition`); }
+  await transitionRequest(db, f.actor, { requestId: f.id, expectedVersion: 1, to: 'DECLINED' });
+  try {
+    await db.execute(sql`ALTER TABLE audit_event ADD CONSTRAINT cc_test_reject_reopen CHECK (action <> 'REQUEST_REOPEN')`);
+    await expect(reopenRequest(db, f.owner, { requestId: f.id, expectedVersion: 2, reason: 'Buyer returned' })).rejects.toThrow();
+    expect((await db.select().from(orderRequest).where(eq(orderRequest.id, f.id)))[0]).toMatchObject({ version: 2, status: 'DECLINED' });
+    expect(await db.select().from(requestEvent)).toHaveLength(1);
+  } finally { await db.execute(sql`ALTER TABLE audit_event DROP CHECK cc_test_reject_reopen`); }
 });
 it('audit insertion failure rolls back the version, quote and event', async () => {
   const f = await fixture();

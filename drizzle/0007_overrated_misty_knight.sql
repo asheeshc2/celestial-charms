@@ -1,0 +1,1 @@
+CREATE INDEX `request_event_cursor_idx` ON `request_event` (`request_id`,`request_version`,`id`);

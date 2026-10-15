@@ -112,6 +112,7 @@ export const requestEvent = mysqlTable(
     ),
     check('event_version_positive', sql`${t.requestVersion} >= 1`),
     index('request_event_history_idx').on(t.requestId, t.createdAt),
+    index('request_event_cursor_idx').on(t.requestId, t.requestVersion, t.id),
   ],
 );
 export const requestQuote = mysqlTable(
