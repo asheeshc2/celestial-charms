@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {eq} from 'drizzle-orm';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
 import {seedCatalog} from '../helpers/fixtures';
-import {product,productVariant,category,collection,productCategory,productCollection,mediaAsset,productMedia} from '../../src/db/schema';
+import {product,productVariant,category,collection,productCategory,productCollection,mediaAsset,productMedia,inventoryBalance,capacityBalance} from '../../src/db/schema';
 import type {AppDb} from '../../src/db/client';
 import {listPublishedProducts,getPublishedProduct,listPublishedTaxonomy} from '../../src/modules/catalog/public-queries';
 import {GET} from '../../src/app/api/catalog/route';
@@ -40,6 +40,30 @@ it('matches mode, price and availability on the same variant',async()=>{
  expect((await listPublishedProducts(db,{...query,mode:'MADE_TO_ORDER',maxPriceMinor:300})).items).toEqual([]);
  const result=await listPublishedProducts(db,{...query,mode:'MADE_TO_ORDER'});
  expect(result.items[0]).toMatchObject({slug:a.slug,mode:'MADE_TO_ORDER',priceMinor:900,availability:'Currently unavailable'});
+});
+it('does not combine a sold-out cheap option with an available expensive option',async()=>{
+ const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:100,quantity:0});
+ const expensive=randomUUID();await db.insert(productVariant).values({id:expensive,productId:a.productId,name:'Available option',sku:`SYN-${expensive}`,mode:'READY_STOCK',priceMinor:900,position:1});
+ await db.insert(inventoryBalance).values({variantId:expensive,quantity:3});
+ expect((await listPublishedProducts(db,{...query,maxPriceMinor:100,availability:'available'})).items).toEqual([]);
+ expect((await listPublishedProducts(db,{...query,minPriceMinor:900,availability:'unavailable'})).items).toEqual([]);
+ expect((await listPublishedProducts(db,{...query,minPriceMinor:900,availability:'available'})).items[0]).toMatchObject({priceMinor:900,availability:'Available to request'});
+ expect((await listPublishedProducts(db,query)).items[0]).toMatchObject({priceMinor:100,availability:'Currently unavailable'});
+});
+it('shows the selected priced option mode and indicative status in sourced and ready mixes',async()=>{
+ const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:900,quantity:2});
+ const sourced=randomUUID();await db.insert(productVariant).values({id:sourced,productId:a.productId,name:'Sourced option',sku:`SYN-${sourced}`,mode:'SOURCED_ON_REQUEST',priceMinor:100,position:1});
+ const unfiltered=(await listPublishedProducts(db,query)).items[0];
+ expect(unfiltered).toMatchObject({priceMinor:100,mode:'SOURCED_ON_REQUEST',priceIndicative:true,availability:'Available to request'});
+ expect((await listPublishedProducts(db,{...query,mode:'READY_STOCK'})).items[0]).toMatchObject({priceMinor:900,mode:'READY_STOCK',priceIndicative:false});
+ expect((await listPublishedProducts(db,{...query,minPriceMinor:800})).items[0]).toMatchObject({priceMinor:900,mode:'READY_STOCK',priceIndicative:false});
+ const detail=await getPublishedProduct(db,a.slug);
+ expect(detail?.variants.map(v=>[v.name,v.priceMinor,v.availability.label])).toEqual([['Synthetic variant',900,'2 in stock'],['Sourced option',100,expect.stringContaining('review')]]);
+});
+it('uses product lead time when a made-to-order option has blank lead time in both filter and card',async()=>{
+ const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:900,quantity:0});await db.update(product).set({leadTime:'Three weeks'}).where(eq(product.id,a.productId));
+ const id=randomUUID();await db.insert(productVariant).values({id,productId:a.productId,name:'Made option',sku:`SYN-${id}`,mode:'MADE_TO_ORDER',priceMinor:100,leadTime:' ',position:1});await db.insert(capacityBalance).values({variantId:id,quantity:2});
+ expect((await listPublishedProducts(db,{...query,availability:'available',mode:'MADE_TO_ORDER'})).items[0]).toMatchObject({mode:'MADE_TO_ORDER',priceMinor:100,availability:'Available to request'});
 });
 it('keeps unknown price last and pagination deterministic on ties',async()=>{
  const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:100});const b=await seedCatalog(db,{status:'PUBLISHED',priceMinor:100});const c=await seedCatalog(db,{status:'PUBLISHED',mode:'SOURCED_ON_REQUEST'});

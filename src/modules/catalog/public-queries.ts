@@ -1,4 +1,4 @@
-import {and,asc,desc,eq,exists,gte,inArray,lte,sql} from 'drizzle-orm';
+import {and,asc,desc,eq,exists,inArray,sql} from 'drizzle-orm';
 import type {AppDb} from '../../db/client';
 import {product,productVariant,category,collection,mediaAsset,productMedia,inventoryBalance,capacityBalance} from '../../db/schema';
 import {getAvailability} from '../inventory/availability';
@@ -18,17 +18,19 @@ export function validateCatalogQuery(q:CatalogQuery){
  if(q.minPriceMinor!==undefined&&q.maxPriceMinor!==undefined&&q.minPriceMinor>q.maxPriceMinor)throw new RangeError('Invalid price range');
 }
 const likeLiteral=(input:string)=>`%${input.replace(/[!%_]/g,'!$&')}%`;
-const minPrice=(mode?:FulfillmentMode)=>sql<number|null>`(SELECT MIN(v.price_minor) FROM product_variant v WHERE v.product_id = ${product.id} AND v.price_minor IS NOT NULL ${mode?sql`AND v.mode=${mode}`:sql``})`;
-const requestable=(mode?:FulfillmentMode)=>sql`EXISTS (SELECT 1 FROM product_variant v LEFT JOIN inventory_balance i ON i.variant_id=v.id LEFT JOIN capacity_balance c ON c.variant_id=v.id WHERE v.product_id=${product.id} ${mode?sql`AND v.mode=${mode}`:sql``} AND (v.mode='SOURCED_ON_REQUEST' OR (v.mode='READY_STOCK' AND i.quantity>0) OR (v.mode='MADE_TO_ORDER' AND c.quantity>0 AND COALESCE(NULLIF(TRIM(v.lead_time),''),NULLIF(TRIM(${product.leadTime}),'')) IS NOT NULL)))`;
+// The same option predicate is used by eligibility, ordering and the displayed card.
+const requestableSql=sql`(v.mode='SOURCED_ON_REQUEST' OR (v.mode='READY_STOCK' AND COALESCE(i.quantity,0)>0) OR (v.mode='MADE_TO_ORDER' AND COALESCE(c.quantity,0)>0 AND COALESCE(NULLIF(TRIM(v.lead_time),''),NULLIF(TRIM(${product.leadTime}),'')) IS NOT NULL))`;
+const optionConditions=(q:CatalogQuery)=>sql`${q.mode?sql`AND v.mode=${q.mode}`:sql``}${q.minPriceMinor!==undefined?sql` AND v.price_minor>=${q.minPriceMinor}`:sql``}${q.maxPriceMinor!==undefined?sql` AND v.price_minor<=${q.maxPriceMinor}`:sql``}${q.availability==='available'?sql` AND ${requestableSql}`:q.availability==='unavailable'?sql` AND NOT ${requestableSql}`:sql``}`;
+const optionJoins=sql`LEFT JOIN inventory_balance i ON i.variant_id=v.id LEFT JOIN capacity_balance c ON c.variant_id=v.id`;
+const minPrice=(q:CatalogQuery)=>sql<number|null>`(SELECT MIN(v.price_minor) FROM product_variant v ${optionJoins} WHERE v.product_id=${product.id} ${optionConditions(q)})`;
+const eligible=(q:CatalogQuery)=>sql`EXISTS (SELECT 1 FROM product_variant v ${optionJoins} WHERE v.product_id=${product.id} ${optionConditions(q)})`;
+function matchesOption(v:PublicVariant,q:CatalogQuery){return (!q.mode||v.mode===q.mode)&&(q.minPriceMinor===undefined||v.priceMinor!==null&&v.priceMinor>=q.minPriceMinor)&&(q.maxPriceMinor===undefined||v.priceMinor!==null&&v.priceMinor<=q.maxPriceMinor)&&(!q.availability||(v.availability.requestable?'available':'unavailable')===q.availability)}
 function conditions(q:CatalogQuery){
  const clauses=[eq(product.status,'PUBLISHED')];
  if(q.q?.trim())clauses.push(sql`(${product.name} LIKE ${likeLiteral(q.q.trim())} ESCAPE '!' OR ${product.description} LIKE ${likeLiteral(q.q.trim())} ESCAPE '!')`);
  if(q.categorySlug)clauses.push(exists(sql`(SELECT 1 FROM product_category pc JOIN category c ON c.id=pc.category_id WHERE pc.product_id=${product.id} AND c.slug=${q.categorySlug} AND c.status='PUBLISHED')`));
  if(q.collectionSlug)clauses.push(exists(sql`(SELECT 1 FROM product_collection pc JOIN collection c ON c.id=pc.collection_id WHERE pc.product_id=${product.id} AND c.slug=${q.collectionSlug} AND c.status='PUBLISHED')`));
- if(q.mode)clauses.push(exists(sql`(SELECT 1 FROM product_variant v WHERE v.product_id=${product.id} AND v.mode=${q.mode})`));
- if(q.minPriceMinor!==undefined)clauses.push(gte(minPrice(q.mode),q.minPriceMinor));
- if(q.maxPriceMinor!==undefined)clauses.push(lte(minPrice(q.mode),q.maxPriceMinor));
- if(q.availability)clauses.push(q.availability==='available'?requestable(q.mode):sql`NOT (${requestable(q.mode)})`);
+ if(q.mode||q.minPriceMinor!==undefined||q.maxPriceMinor!==undefined||q.availability)clauses.push(eligible(q));
  return and(...clauses);
 }
 async function assets(db:AppDb,ids:string[]){
@@ -39,18 +41,18 @@ async function assets(db:AppDb,ids:string[]){
 async function variants(db:AppDb,ids:string[]){
  if(!ids.length)return new Map<string,PublicVariant[]>();
  const rows=await db.select({productId:productVariant.productId,id:productVariant.id,name:productVariant.name,mode:productVariant.mode,priceMinor:productVariant.priceMinor,leadTime:productVariant.leadTime,stock:inventoryBalance.quantity,capacity:capacityBalance.quantity,productLeadTime:product.leadTime}).from(productVariant).innerJoin(product,eq(product.id,productVariant.productId)).leftJoin(inventoryBalance,eq(inventoryBalance.variantId,productVariant.id)).leftJoin(capacityBalance,eq(capacityBalance.variantId,productVariant.id)).where(and(inArray(productVariant.productId,ids),eq(product.status,'PUBLISHED'))).orderBy(asc(productVariant.position),asc(productVariant.id));
- const result=new Map<string,PublicVariant[]>();for(const row of rows){const balance=row.mode==='READY_STOCK'&&row.stock!==null?{kind:'STOCK' as const,quantity:row.stock}:row.mode==='MADE_TO_ORDER'&&row.capacity!==null?{kind:'CAPACITY' as const,quantity:row.capacity}:null;const items=result.get(row.productId)??[];const leadTime=row.leadTime??row.productLeadTime;items.push({id:row.id,name:row.name,mode:row.mode,priceMinor:row.priceMinor,leadTime,availability:getAvailability({mode:row.mode,leadTime},balance)});result.set(row.productId,items);}return result;
+ const result=new Map<string,PublicVariant[]>();for(const row of rows){const balance=row.mode==='READY_STOCK'&&row.stock!==null?{kind:'STOCK' as const,quantity:row.stock}:row.mode==='MADE_TO_ORDER'&&row.capacity!==null?{kind:'CAPACITY' as const,quantity:row.capacity}:null;const items=result.get(row.productId)??[];const leadTime=row.leadTime?.trim()?row.leadTime:row.productLeadTime;items.push({id:row.id,name:row.name,mode:row.mode,priceMinor:row.priceMinor,leadTime,availability:getAvailability({mode:row.mode,leadTime},balance)});result.set(row.productId,items);}return result;
 }
 function card(row:{slug:string;name:string;fulfillmentMode:FulfillmentMode},vs:PublicVariant[],images:PublicImage[]):PublicProductCard{
- const cheapest=vs.map(v=>v.priceMinor).filter((v):v is number=>v!==null).sort((a,b)=>a-b)[0]??null;
- return {slug:row.slug,name:row.name,mode:row.fulfillmentMode,priceMinor:cheapest,priceIndicative:row.fulfillmentMode==='SOURCED_ON_REQUEST',availability:vs.some(v=>v.availability.requestable)?'Available to request':'Currently unavailable',image:images[0]??null};
+ const selected=[...vs].sort((a,b)=>(a.priceMinor===null?1:0)-(b.priceMinor===null?1:0)||(a.priceMinor??0)-(b.priceMinor??0))[0];
+ return {slug:row.slug,name:row.name,mode:selected?.mode??row.fulfillmentMode,optionName:selected?.name??null,priceMinor:selected?.priceMinor??null,priceIndicative:selected?.mode==='SOURCED_ON_REQUEST',availability:selected?.availability.requestable?'Available to request':'Currently unavailable',image:images[0]??null};
 }
 export async function listPublishedProducts(db:AppDb,q:CatalogQuery):Promise<{items:PublicProductCard[];total:number;page:number}>{
  validateCatalogQuery(q);const where=conditions(q);const [{total}]=await db.select({total:sql<number>`count(*)`}).from(product).where(where);
- const price=minPrice(q.mode);const order=q.sort==='newest'?[desc(product.createdAt),desc(product.id)]:q.sort==='price_asc'?[sql`${price} IS NULL`,asc(price),asc(product.id)]:q.sort==='price_desc'?[sql`${price} IS NULL`,desc(price),asc(product.id)]:[asc(product.name),asc(product.id)];
+ const price=minPrice(q);const order=q.sort==='newest'?[desc(product.createdAt),desc(product.id)]:q.sort==='price_asc'?[sql`${price} IS NULL`,asc(price),asc(product.id)]:q.sort==='price_desc'?[sql`${price} IS NULL`,desc(price),asc(product.id)]:[asc(product.name),asc(product.id)];
  const rows=await db.select({id:product.id,name:product.name,slug:product.slug,fulfillmentMode:product.fulfillmentMode}).from(product).where(where).orderBy(...order).limit(q.pageSize).offset((q.page-1)*q.pageSize);
  const ids=rows.map(row=>row.id);const [photos,options]=await Promise.all([assets(db,ids),variants(db,ids)]);
- return {items:rows.map(row=>card({...row,fulfillmentMode:q.mode??row.fulfillmentMode},(options.get(row.id)??[]).filter(v=>!q.mode||v.mode===q.mode),photos.get(row.id)??[])),total:Number(total),page:q.page};
+ return {items:rows.map(row=>card(row,(options.get(row.id)??[]).filter(v=>matchesOption(v,q)),photos.get(row.id)??[])),total:Number(total),page:q.page};
 }
 export async function getPublishedProduct(db:AppDb,slug:string):Promise<PublicProduct|null>{
  if(slug.length>128||!slugPattern.test(slug))return null;
