@@ -1,5 +1,5 @@
 import {and,eq,inArray} from 'drizzle-orm';
-import type {AppDb} from '../../db/client';
+import type {AppDb,AppTx} from '../../db/client';
 import {product,productVariant,inventoryBalance,capacityBalance} from '../../db/schema';
 import type {CartLine,CartReview,CartChange,ReviewedLine,ReviewSnapshotLine} from './types';
 import {normalizeCart} from './validation';
@@ -15,7 +15,7 @@ export function compareCartReviews(before:ReviewSnapshotLine[],after:ReviewedLin
  }
  return changes;
 }
-export async function reviewCart(db:AppDb,lines:CartLine[]):Promise<CartReview>{
+export async function reviewCart(db:AppDb|AppTx,lines:CartLine[]):Promise<CartReview>{
  const requested=normalizeCart(lines);if(!requested.length)return {lines:[],merchandiseSubtotalMinor:0,priceIndicative:false,changes:[]};
  const rows=await db.select({variantId:productVariant.id,productId:product.id,sku:productVariant.sku,productName:product.name,variantName:productVariant.name,priceMinor:productVariant.priceMinor,mode:productVariant.mode,variantVersion:productVariant.version,productVersion:product.version,stock:inventoryBalance.quantity,capacity:capacityBalance.quantity,leadTime:productVariant.leadTime,productLeadTime:product.leadTime}).from(productVariant).innerJoin(product,and(eq(product.id,productVariant.productId),eq(product.status,'PUBLISHED'))).leftJoin(inventoryBalance,eq(inventoryBalance.variantId,productVariant.id)).leftJoin(capacityBalance,eq(capacityBalance.variantId,productVariant.id)).where(inArray(productVariant.id,requested.map(line=>line.variantId)));
  const byId=new Map(rows.map(row=>[row.variantId,row]));const reviewed:ReviewedLine[]=[];const changes:CartChange[]=[];let subtotal:number|null=0;let priceIndicative=false;
