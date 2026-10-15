@@ -48,7 +48,7 @@ test('published product navigates from filtered shop, draft and archive stay hid
 });
 test('published category 205 is reachable through public pagination',async({page})=>{
  await db.insert(category).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Synthetic ${String(i).padStart(3,'0')}`,slug:`category-${i}`,status:'PUBLISHED' as const})));
- await page.goto('/shop#categories');await page.getByRole('link',{name:'Next categories'}).click();await page.getByRole('link',{name:'Next categories'}).click();
+ await page.goto('/shop#categories');await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=2/);await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=3/);
  await expect(page.getByRole('link',{name:'Synthetic 204'})).toBeVisible();await page.getByRole('link',{name:'Synthetic 204'}).click();
  await expect(page).toHaveURL(/\/categories\/category-204$/);
 });
