@@ -1,6 +1,6 @@
 import { eq,asc } from 'drizzle-orm';
 import type {AppDb} from '../../db/client';
-import {category,collection,product,productCategory,productCollection,productMedia,productVariant} from '../../db/schema';
+import {category,collection,mediaAsset,product,productCategory,productCollection,productMedia,productVariant} from '../../db/schema';
 import type {Actor} from '../shared/types';
 import {assertPermission} from '../auth/permissions';
 import {parseId} from './validation';
@@ -11,9 +11,9 @@ export async function getAdminProduct(db:AppDb,actor:Actor,id:string){assertPerm
   db.select().from(productVariant).where(eq(productVariant.productId,id)).orderBy(asc(productVariant.position)),
   db.select().from(productCategory).where(eq(productCategory.productId,id)).orderBy(asc(productCategory.position)),
   db.select().from(productCollection).where(eq(productCollection.productId,id)).orderBy(asc(productCollection.position)),
-  db.select().from(productMedia).where(eq(productMedia.productId,id)).orderBy(asc(productMedia.position)),
+  db.select({mediaId:productMedia.mediaId,altText:productMedia.altText,position:productMedia.position,processedKey:mediaAsset.processedKey}).from(productMedia).innerJoin(mediaAsset,eq(mediaAsset.id,productMedia.mediaId)).where(eq(productMedia.productId,id)).orderBy(asc(productMedia.position)),
  ]);
- return {...item,variants:variants.map(v=>({id:v.id,name:v.name,sku:v.sku,priceMinor:v.priceMinor,mode:v.mode,leadTime:v.leadTime,shippingWeightGrams:v.weightGrams,version:v.version})),categoryIds:categories.map(c=>c.categoryId),collectionIds:collections.map(c=>c.collectionId),mediaIds:media.map(m=>m.mediaId)};
+ return {...item,variants:variants.map(v=>({id:v.id,name:v.name,sku:v.sku,priceMinor:v.priceMinor,mode:v.mode,leadTime:v.leadTime,shippingWeightGrams:v.weightGrams,version:v.version})),categoryIds:categories.map(c=>c.categoryId),collectionIds:collections.map(c=>c.collectionId),mediaIds:media.map(m=>m.mediaId),mediaInfo:media.map(m=>({id:m.mediaId,altText:m.altText,url:m.processedKey?`/media/${m.processedKey}`:''}))};
 }
 export async function listTaxonomy(db:AppDb,actor:Actor,kind:'category'|'collection'){
  assertPermission(actor,'catalog.read');if(kind==='category')return db.select().from(category).orderBy(asc(category.name),asc(category.id));

@@ -1,0 +1,27 @@
+import {test,expect} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import sharp from 'sharp';
+import {getTestDb,resetTestDatabase} from '../helpers/db';
+import {seedStaff} from '../helpers/auth';
+import type {AppDb} from '../../src/db/client';
+let db:AppDb;
+test.beforeAll(async()=>{db=await getTestDb();});
+test.beforeEach(async()=>{await resetTestDatabase(db);});
+test.afterAll(async()=>{await db.$client.end();});
+test('uploads two synthetic images, rejects SVG, reorders cover and saves alt text',async({page,request})=>{
+ test.setTimeout(90000);
+ const staff=await seedStaff(db,['CATALOG_MANAGER']);
+ await page.goto('/admin/login');await page.getByLabel('Email',{exact:true}).fill(staff.email);await page.getByLabel('Password',{exact:true}).fill(staff.password);await page.getByRole('button',{name:'Sign in'}).click();await expect(page).toHaveURL(/\/admin$/);
+ await page.goto('/admin/products/new');await page.getByLabel('Product name').fill('Synthetic charm');await page.getByLabel('Slug').fill('synthetic-charm');await page.getByLabel('SKU 1').fill('SYN-IMG-1');await page.getByLabel('Price in paise 1').fill('300');await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('status')).toContainText('Draft saved.');
+ await page.getByLabel('Upload image').setInputFiles({name:'bad.svg',mimeType:'image/svg+xml',buffer:Buffer.from('<svg><script/></svg>')});await expect(page.getByRole('region',{name:'Product images'}).getByRole('alert')).toContainText('JPEG, PNG or WebP');
+ const png=await sharp({create:{width:24,height:16,channels:3,background:'#a34227'}}).png().toBuffer();
+ await page.getByLabel('Upload image').setInputFiles({name:'fixture-one.png',mimeType:'image/png',buffer:png});await expect(page.getByRole('region',{name:'Product images'}).locator('li span').filter({hasText:'fixture-one.png'})).toBeVisible();
+ await page.getByLabel('Upload image').setInputFiles({name:'fixture-two.png',mimeType:'image/png',buffer:png});await expect(page.getByRole('region',{name:'Product images'}).locator('li span').filter({hasText:'fixture-two.png'})).toBeVisible();
+ await page.getByRole('button',{name:'Set fixture-two.png as cover'}).click();await page.getByLabel('Alt text for fixture-two.png').fill('Synthetic gold moon');await page.getByRole('button',{name:'Save image order and descriptions'}).click();await expect(page.getByRole('region',{name:'Product images'}).getByRole('status')).toContainText('Images saved.');
+ await page.reload();await expect(page.getByLabel('Alt text for image 1')).toHaveValue('Synthetic gold moon');
+ const img=new URL((await page.locator('[data-media-url]').first().getAttribute('data-media-url'))!,page.url());
+ expect((await request.get(img.toString())).status()).toBe(404);
+ await page.getByRole('button',{name:'Publish'}).click();await expect(page.getByRole('status')).toContainText('Product published.');
+ const res=await request.get(img.toString());expect(res.status()).toBe(200);expect(res.headers()['content-type']).toContain('image/webp');
+ expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
+});

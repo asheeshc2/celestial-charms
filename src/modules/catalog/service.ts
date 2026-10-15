@@ -66,7 +66,7 @@ export async function saveProduct(db:AppDb,actor:Actor,input:ProductInput,expect
   if(data.collectionIds.length)await tx.insert(productCollection).values(data.collectionIds.map((collectionId,position)=>({productId:id,collectionId,position})));
   const oldMedia=await tx.select().from(productMedia).where(eq(productMedia.productId,id));
   await tx.delete(productMedia).where(eq(productMedia.productId,id));
-  for(const [position,mediaId] of data.mediaIds.entries())await tx.insert(productMedia).values({productId:id,mediaId,altText:data.name,position});
+  for(const [position,mediaId] of data.mediaIds.entries())await tx.insert(productMedia).values({productId:id,mediaId,altText:oldMedia.find(row=>row.mediaId===mediaId)?.altText??data.name,position});
   for(const mediaId of data.mediaIds)await tx.update(mediaAsset).set({state:data.status==='PUBLISHED'?'PUBLISHED':'ATTACHED'}).where(eq(mediaAsset.id,mediaId));
   for(const old of oldMedia)if(!data.mediaIds.includes(old.mediaId))await tx.update(mediaAsset).set({state:'PROCESSED'}).where(eq(mediaAsset.id,old.mediaId));
   await appendAudit(tx,{actorId:actor.id,action:data.id?'PRODUCT_UPDATE':'PRODUCT_CREATE',entityType:'product',entityId:id,metadata:{reasonCode:'CATALOG_EDIT',version,changedFields:['name','slug','description','materials','care','sku','priceMinor','categories','collections','media']}});

@@ -1,0 +1,1 @@
+export interface Storage {stage(bytes:Uint8Array):Promise<{key:string}>;commit(stageKey:string,key:string):Promise<void>;remove(key:string):Promise<void>;readPublished(key:string):Promise<Uint8Array|null>}

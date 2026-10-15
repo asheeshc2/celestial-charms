@@ -3,12 +3,13 @@ import {useState,type FormEvent} from 'react';
 import type {ProductInput,ProductVariantInput} from '../types';
 import {parseProductInput} from '../validation';
 import {ServiceError} from '../../../lib/errors';
+import {ImageUploader,type MediaItem} from './ImageUploader';
 type Option={id:string;name:string};
 const blankVariant=():ProductVariantInput=>({sku:'',priceMinor:null,mode:'READY_STOCK',leadTime:null,shippingWeightGrams:null});
 const blank=():ProductInput=>({name:'',slug:'',description:'',materials:'',care:'',status:'DRAFT',categoryIds:[],collectionIds:[],mediaIds:[],variants:[blankVariant()]});
-type Props={initial?:ProductInput;version?:number;categories:Option[];collections:Option[]};
-export function ProductEditor({initial,version,categories,collections}:Props){
- const [value,setValue]=useState<ProductInput>(initial??blank());const [revision,setRevision]=useState(version);const [errors,setErrors]=useState<Record<string,string>>({});const [message,setMessage]=useState('');const [pending,setPending]=useState(false);const [preview,setPreview]=useState(false);
+type Props={initial?:ProductInput;initialMedia?:MediaItem[];version?:number;categories:Option[];collections:Option[]};
+export function ProductEditor({initial,initialMedia=[],version,categories,collections}:Props){
+ const [value,setValue]=useState<ProductInput>(initial??blank());const [mediaInfo,setMediaInfo]=useState<MediaItem[]>(initialMedia);const [revision,setRevision]=useState(version);const [errors,setErrors]=useState<Record<string,string>>({});const [message,setMessage]=useState('');const [pending,setPending]=useState(false);const [preview,setPreview]=useState(false);
  const editable=value.status!=='ARCHIVED';
  function change<K extends keyof ProductInput>(field:K,fieldValue:ProductInput[K]){setValue(v=>({...v,[field]:fieldValue}));}
  function variantChange(index:number,patch:Partial<ProductVariantInput>){setValue(v=>({...v,variants:v.variants.map((item,i)=>i===index?{...item,...patch}:item)}));}
@@ -25,9 +26,10 @@ export function ProductEditor({initial,version,categories,collections}:Props){
    let refreshed=false;
    try{
     const detailResponse=await fetch(`/api/admin/products/${next.id}`,{cache:'no-store'});
-    if(detailResponse.ok){const detail=(await detailResponse.json()).data as ProductInput;setValue({id:next.id,name:detail.name,slug:detail.slug,description:detail.description??'',materials:detail.materials??'',care:detail.care??'',status:detail.status,categoryIds:detail.categoryIds,collectionIds:detail.collectionIds,mediaIds:detail.mediaIds,variants:detail.variants.map(item=>({id:item.id,sku:item.sku,mode:item.mode,priceMinor:item.priceMinor,leadTime:item.leadTime,shippingWeightGrams:item.shippingWeightGrams}))});refreshed=true;}
+    if(detailResponse.ok){const detail=(await detailResponse.json()).data as ProductInput&{mediaInfo:MediaItem[]};setMediaInfo(detail.mediaInfo);setValue({id:next.id,name:detail.name,slug:detail.slug,description:detail.description??'',materials:detail.materials??'',care:detail.care??'',status:detail.status,categoryIds:detail.categoryIds,collectionIds:detail.collectionIds,mediaIds:detail.mediaIds,variants:detail.variants.map(item=>({id:item.id,sku:item.sku,mode:item.mode,priceMinor:item.priceMinor,leadTime:item.leadTime,shippingWeightGrams:item.shippingWeightGrams}))});refreshed=true;}
    }catch{/* Mutation already committed; never prompt a repeat submission. */}
    setMessage(refreshed?(action==='PUBLISH'?'Product published.':action==='ARCHIVE'?'Product archived.':value.status==='PUBLISHED'?'Published changes saved.':'Draft saved.'):'Saved. Reload before editing again.');
+      if(!value.id)window.history.replaceState(window.history.state,'',`/admin/products/${next.id}`);
   }catch{setErrors({form:'Connection failed. Your edits remain here; retry when connected.'});}finally{setPending(false);}
  }
  function handleSubmit(event:FormEvent<HTMLFormElement>){event.preventDefault();void send();}
@@ -42,7 +44,7 @@ export function ProductEditor({initial,version,categories,collections}:Props){
  <label>Care instructions<textarea value={value.care} disabled={!editable} onChange={e=>change('care',e.target.value)}/></label>
  <fieldset><legend>Categories</legend>{categories.length?categories.map(option=><label key={option.id}><input type="checkbox" checked={value.categoryIds.includes(option.id)} disabled={!editable} onChange={e=>change('categoryIds',e.target.checked?[...value.categoryIds,option.id]:value.categoryIds.filter(id=>id!==option.id))}/>{option.name}</label>):<p>No categories created yet.</p>}</fieldset>
  <fieldset><legend>Collections</legend>{collections.length?collections.map(option=><label key={option.id}><input type="checkbox" checked={value.collectionIds.includes(option.id)} disabled={!editable} onChange={e=>change('collectionIds',e.target.checked?[...value.collectionIds,option.id]:value.collectionIds.filter(id=>id!==option.id))}/>{option.name}</label>):<p>No collections created yet.</p>}</fieldset>
- <section aria-label="Product images"><h2>Images</h2><p>{value.mediaIds.length?`${value.mediaIds.length} processed image(s) attached. Image upload/reordering arrives with media management.`:'No images attached. Uploads are not available yet; no placeholder image will be published.'}</p></section>
+ <ImageUploader productId={value.id} version={revision} initial={mediaInfo} disabled={!editable||pending} onSaved={(ids,next,media)=>{setRevision(next);setMediaInfo(media);change('mediaIds',ids);}}/>
  <section><h2>Variants</h2>{value.variants.map((variant,index)=><fieldset key={variant.id??`new-${index}`}><legend>Variant {index+1}</legend><label>SKU {index+1}<input value={variant.sku} disabled={!editable} onChange={e=>variantChange(index,{sku:e.target.value})} aria-invalid={!!errors[`variants.${index}.sku`]}/></label><label>Fulfillment mode {index+1}<select value={variant.mode} disabled={!editable} onChange={e=>variantChange(index,{mode:e.target.value as ProductVariantInput['mode'],leadTime:e.target.value==='READY_STOCK'?null:variant.leadTime})}><option value="READY_STOCK">Ready stock</option><option value="MADE_TO_ORDER">Made to order</option><option value="SOURCED_ON_REQUEST">Sourced on request</option></select></label><label>Price in paise {index+1}<input type="number" min="0" step="1" value={variant.priceMinor??''} disabled={!editable} onChange={e=>variantChange(index,{priceMinor:e.target.value===''?null:Number(e.target.value)})}/></label><label>Lead time {index+1}<input value={variant.leadTime??''} disabled={!editable||variant.mode==='READY_STOCK'} onChange={e=>variantChange(index,{leadTime:e.target.value||null})}/></label><label>Shipping weight in grams {index+1}<input type="number" min="0" step="1" value={variant.shippingWeightGrams??''} disabled={!editable} onChange={e=>variantChange(index,{shippingWeightGrams:e.target.value===''?null:Number(e.target.value)})}/></label>{!variant.id&&value.variants.length>1&&<button type="button" disabled={pending} onClick={()=>change('variants',value.variants.filter((_,i)=>i!==index))}>Remove variant {index+1}</button>}</fieldset>)}</section>
  {editable&&<><button type="button" onClick={()=>change('variants',[...value.variants,blankVariant()])}>Add variant</button>{value.status==='PUBLISHED'&&<p>Changes to this published product are visible immediately when saved.</p>}<button type="submit" disabled={pending}>{pending?'Saving…':value.status==='PUBLISHED'?'Save published changes':'Save draft'}</button></>}
  </form>
