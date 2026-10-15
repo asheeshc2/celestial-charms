@@ -1,0 +1,23 @@
+import {test,expect} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import {getTestDb,resetTestDatabase} from '../helpers/db';
+import {seedStaff} from '../helpers/auth';
+import type {AppDb} from '../../src/db/client';
+let db:AppDb;
+test.beforeAll(async()=>{db=await getTestDb();});
+test.beforeEach(async()=>{await resetTestDatabase(db);});
+test.afterAll(async()=>{await resetTestDatabase(db);await db.$client.end();});
+test('catalog manager edits categories and a draft product via keyboard-accessible forms',async({page})=>{
+ const staff=await seedStaff(db,['CATALOG_MANAGER']);
+ await page.goto('/admin/login');await page.getByLabel('Email',{exact:true}).fill(staff.email);await page.getByLabel('Password',{exact:true}).fill(staff.password);await page.getByRole('button',{name:'Sign in'}).click();
+ await page.getByRole('link',{name:'Catalog',exact:true}).click();await expect(page).toHaveURL(/\/admin\/products$/);
+ await page.getByRole('link',{name:'Categories'}).click();await page.getByLabel('Name',{exact:true}).fill('Synthetic gifts');await page.getByLabel('Slug',{exact:true}).fill('synthetic-gifts');await page.getByRole('button',{name:'Save category'}).click();await expect(page.getByText('Saved.')).toBeVisible();
+ await page.getByRole('link',{name:'Products'}).click();await page.getByRole('link',{name:'Add product'}).click();
+ await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('main').getByRole('alert')).toContainText('Product name');
+ await page.getByLabel('Product name').fill('Synthetic candle');await page.getByLabel('Slug').fill('synthetic-candle');await page.getByLabel('Description').fill('Synthetic fixture, not for sale');await page.getByLabel('SKU 1').fill('SYN-001');await page.getByLabel('Price in paise 1').fill('2500');await page.getByLabel('Synthetic gifts').check();
+ await page.getByRole('button',{name:'Add variant'}).click();await page.getByLabel('SKU 2').fill('SYN-002');await page.getByLabel('Fulfillment mode 2').selectOption('SOURCED_ON_REQUEST');await page.getByLabel('Lead time 2').fill('Two weeks after review');
+ await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('status')).toContainText('Draft saved.');await page.getByRole('button',{name:'Publish'}).click();await expect(page.getByRole('status')).toContainText('Product published.');
+ await expect(page.getByText(/No images attached/)).toBeVisible();
+ const result=await new AxeBuilder({page}).analyze();expect(result.violations).toEqual([]);
+});
+test('anonymous product administration redirects to login',async({page,request})=>{await page.goto('/admin/products/new');await expect(page).toHaveURL(/\/admin\/login$/);const response=await request.get('/api/admin/products');expect(response.status()).toBe(401);expect(response.headers()['cache-control']).toContain('no-store');});

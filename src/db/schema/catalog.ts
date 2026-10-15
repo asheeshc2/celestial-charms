@@ -52,6 +52,9 @@ export const productVariant = mysqlTable(
     sku: key('sku', 64).notNull().unique(),
     currency: mysqlEnum('currency', ['INR']).default('INR').notNull(),
     priceMinor: minor('price_minor'),
+    mode: mysqlEnum('mode', FULFILLMENT_MODES).default('READY_STOCK').notNull(),
+    leadTime: varchar('lead_time', { length: 500 }),
+    position: int('position').default(0).notNull(),
     weightGrams: int('weight_grams'),
     lengthMm: int('length_mm'),
     widthMm: int('width_mm'),
@@ -83,6 +86,8 @@ export const category = mysqlTable(
     slug: key('slug', 128).notNull().unique(),
     description: text('description'),
     status: mysqlEnum('status', PUBLICATION_STATES).default('DRAFT').notNull(),
+    parentId: key('parent_id'),
+    version: int('version').default(1).notNull(),
   },
   (t) => [
     check(
@@ -99,6 +104,7 @@ export const collection = mysqlTable(
     slug: key('slug', 128).notNull().unique(),
     description: text('description'),
     status: mysqlEnum('status', PUBLICATION_STATES).default('DRAFT').notNull(),
+    version: int('version').default(1).notNull(),
   },
   (t) => [
     check(
@@ -116,6 +122,7 @@ export const productCategory = mysqlTable(
     categoryId: key('category_id')
       .notNull()
       .references(() => category.id),
+    position: int('position').default(0).notNull(),
   },
   (t) => [primaryKey({ columns: [t.productId, t.categoryId] })],
 );
@@ -128,6 +135,7 @@ export const productCollection = mysqlTable(
     collectionId: key('collection_id')
       .notNull()
       .references(() => collection.id),
+    position: int('position').default(0).notNull(),
   },
   (t) => [primaryKey({ columns: [t.productId, t.collectionId] })],
 );

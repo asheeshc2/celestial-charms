@@ -22,6 +22,27 @@
       "when": 1791968597322,
       "tag": "0002_lazy_mister_fear",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1792048042511,
+      "tag": "0003_cheerful_doctor_doom",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1792048375240,
+      "tag": "0004_tranquil_iron_patriot",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1792048468359,
+      "tag": "0005_cold_stranger",
+      "breakpoints": true
     }
   ]
 }

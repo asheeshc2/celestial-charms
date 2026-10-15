@@ -1,0 +1,19 @@
+'use client';
+import {useState,type FormEvent} from 'react';
+import {parseTaxonomyInput} from '../validation';
+import {ServiceError} from '../../../lib/errors';
+type Entry={id:string;name:string;slug:string;parentId:string|null;version:number;status:string};
+export function TaxonomyEditor({kind,entries}:{kind:'category'|'collection';entries:Entry[]}){
+ const [rows,setRows]=useState(entries);const [editing,setEditing]=useState<Entry|null>(null);const [name,setName]=useState('');const [slug,setSlug]=useState('');const [parentId,setParentId]=useState('');const [status,setStatus]=useState<'DRAFT'|'PUBLISHED'|'ARCHIVED'>('DRAFT');const [errors,setErrors]=useState<Record<string,string>>({});const [message,setMessage]=useState('');const [pending,setPending]=useState(false);
+ function edit(row:Entry){setEditing(row);setName(row.name);setSlug(row.slug);setParentId(row.parentId??'');setStatus(row.status as 'DRAFT'|'PUBLISHED'|'ARCHIVED');setErrors({});}
+ async function submit(event:FormEvent<HTMLFormElement>){event.preventDefault();setErrors({});setMessage('');let data;
+ try{data=parseTaxonomyInput({kind,...(editing?{id:editing.id}:{}),name,slug,status,...(kind==='category'?{parentId:parentId||null}:{})});}
+ catch(error){if(error instanceof ServiceError){setErrors(error.fieldErrors??{form:error.message});return;}throw error;}
+ setPending(true);try{const response=await fetch(`/api/admin/${kind==='category'?'categories':'collections'}`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...data,...(editing?{expectedVersion:editing.version}:{})})});const result=await response.json();if(!response.ok){setErrors(result.error?.fieldErrors??{form:result.error?.message??'Unable to save.'});return;}
+ const id=result.data.id as string;const row:Entry={id,name,slug,parentId:kind==='category'?parentId||null:null,version:editing?editing.version+1:1,status};
+ setRows(current=>editing?current.map(v=>v.id===id?row:v):[...current,row]);setEditing(null);setName('');setSlug('');setParentId('');setStatus('DRAFT');setMessage('Saved.');
+ }catch{setErrors({form:'Connection failed. Your edits remain here.'});}finally{setPending(false);}}
+ return <main><h1>{kind==='category'?'Categories':'Collections'}</h1>{message&&<p role="status">{message}</p>}{Object.keys(errors).length>0&&<div role="alert" tabIndex={-1}><strong>Check these fields:</strong><ul>{Object.entries(errors).map(([key,text])=><li key={key}>{key}: {text}</li>)}</ul></div>}
+ <form noValidate onSubmit={submit}><h2>{editing?'Edit':'New'} {kind}</h2><label>Name<input value={name} onChange={event=>setName(event.target.value)} aria-invalid={!!errors.name}/></label><label>Slug<input value={slug} onChange={event=>setSlug(event.target.value)} aria-invalid={!!errors.slug}/></label>{kind==='category'&&<label>Parent category<select value={parentId} onChange={event=>setParentId(event.target.value)}><option value="">None</option>{rows.filter(row=>row.id!==editing?.id).map(row=><option value={row.id} key={row.id}>{row.name}</option>)}</select></label>}<label>Publication state<select value={status} onChange={event=>setStatus(event.target.value as typeof status)} disabled={!editing}><option value="DRAFT">Draft</option>{editing&&<><option value="PUBLISHED">Published</option><option value="ARCHIVED">Archived</option></>}</select></label><button type="submit" disabled={pending}>{pending?'Saving…':`Save ${kind}`}</button>{editing&&<button type="button" onClick={()=>{setEditing(null);setName('');setSlug('');setParentId('');setStatus('DRAFT');}}>Cancel edit</button>}</form>
+ <section><h2>Current {kind==='category'?'categories':'collections'}</h2>{rows.length===0?<p>No {kind==='category'?'categories':'collections'} yet.</p>:<ul>{rows.map(row=><li key={row.id}>{row.name} — {row.slug} ({row.status}) <button type="button" onClick={()=>edit(row)}>Edit {row.name}</button></li>)}</ul>}</section></main>;
+}

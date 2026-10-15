@@ -11,13 +11,13 @@ export async function authorizeAdminRequest(request:Request,permission:Permissio
  assertPermission(actor,permission);
  return actor;
 }
-export async function readPrivateJson(request:Request):Promise<unknown> {
+export async function readPrivateJson(request:Request,maxBytes=8192):Promise<unknown> {
  if(request.headers.get('content-type')?.split(';')[0]!=='application/json' || !request.body) throw new ServiceError('VALIDATION','JSON is required.');
  const reader=request.body.getReader();
  const chunks:Uint8Array[]=[];
  let size=0;
  try {
-  for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();throw new ServiceError('VALIDATION','The request is too large.');}chunks.push(value);}
+  for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();throw new ServiceError('VALIDATION','The request is too large.');}chunks.push(value);}
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
  } catch {throw new ServiceError('VALIDATION','Check the submitted fields.');}
 }

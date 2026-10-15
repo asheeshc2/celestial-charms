@@ -1,0 +1,11 @@
+import { describe, expect, it } from 'vitest';
+import { parseProductInput, parseTaxonomyInput } from '../../src/modules/catalog/validation';
+import { ServiceError } from '../../src/lib/errors';
+const valid = () => ({ name:'Test candle', slug:'test-candle', description:'Test only', materials:'', care:'', status:'DRAFT', categoryIds:[], collectionIds:[], mediaIds:[], variants:[{sku:'Test-Candle',mode:'READY_STOCK',priceMinor:1200,leadTime:null,shippingWeightGrams:null}] });
+describe('catalog validation',()=>{
+ it('ready_stock_cannot_have_unknown_price',()=>{expect(()=>parseProductInput({...valid(),variants:[{...valid().variants[0],priceMinor:null}]})).toThrow(ServiceError);});
+ it('rejects fractional and negative price without coercion',()=>{for(const priceMinor of [-1,1.2,'1200']) expect(()=>parseProductInput({...valid(),variants:[{...valid().variants[0],priceMinor}]})).toThrow(ServiceError);});
+ it('preserves exact SKU and requires lead time for made-to-order and sourced',()=>{expect(parseProductInput(valid()).variants[0].sku).toBe('Test-Candle');for(const mode of ['MADE_TO_ORDER','SOURCED_ON_REQUEST'])expect(()=>parseProductInput({...valid(),variants:[{...valid().variants[0],mode}]})).toThrow(ServiceError);expect(parseProductInput({...valid(),variants:[{...valid().variants[0],mode:'SOURCED_ON_REQUEST',leadTime:'2 weeks',priceMinor:null}]}).variants[0].priceMinor).toBeNull();});
+ it('rejects malformed SKU, slug, duplicate identifiers and negative weight',()=>{expect(()=>parseProductInput({...valid(),slug:'Test-Candle'})).toThrow(ServiceError);expect(()=>parseProductInput({...valid(),variants:[{...valid().variants[0],sku:'bad sku'}]})).toThrow(ServiceError);expect(()=>parseProductInput({...valid(),variants:[valid().variants[0],valid().variants[0]]})).toThrow(ServiceError);expect(()=>parseProductInput({...valid(),variants:[{...valid().variants[0],shippingWeightGrams:-1}]})).toThrow(ServiceError);});
+ it('rejects taxonomy invalid slug and malformed parent ID',()=>{expect(()=>parseTaxonomyInput({kind:'category',name:'One',slug:'Bad'})).toThrow(ServiceError);expect(()=>parseTaxonomyInput({kind:'category',name:'One',slug:'one',parentId:'forged'})).toThrow(ServiceError);});
+});
