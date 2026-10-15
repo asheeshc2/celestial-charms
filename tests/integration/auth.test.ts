@@ -205,6 +205,42 @@ it('expired_mysql_session_is_unauthenticated_and_auth_response_is_not_cached',as
  expect((await response.json())===null).toBe(true);
  expect(response.headers.get('cache-control')).toContain('no-store');
 });
+it('production_refuses_missing_or_unknown_private_proxy_contract',async()=>{
+ const {assertProxyContract}=await import('../../src/modules/auth/proxy-contract');
+ expect(()=>assertProxyContract({NODE_ENV:'production'})).toThrow();
+ expect(()=>assertProxyContract({NODE_ENV:'production',AUTH_PROXY_CONTRACT:'trust-x-forwarded-for'})).toThrow();
+ expect(()=>assertProxyContract({NODE_ENV:'production',AUTH_PROXY_CONTRACT:'private-overwriting-proxy-v1'})).not.toThrow();
+});
+it('proxy_client_identity_keeps_two_login_buckets_independent_and_ignores_forwarding_spoofs',async()=>{
+ const previous=process.env.AUTH_PROXY_CONTRACT;
+ process.env.AUTH_PROXY_CONTRACT='private-overwriting-proxy-v1';
+ try {
+  const password=randomBytes(24).toString('base64url');
+  const login=async (ip:string,forwarded:string)=>{
+   const req=request('sign-in/email',{email:'absent@example.invalid',password});
+   req.headers.set('x-cc-client-ip',ip);
+   req.headers.set('x-forwarded-for',forwarded);
+   return authPOST(req);
+  };
+  for(let n=0;n<5;n++)expect((await login('198.51.100.11',`203.0.113.${n+1}`)).status).toBe(401);
+  expect((await login('198.51.100.11','203.0.113.99')).status).toBe(429);
+  expect((await login('198.51.100.12','198.51.100.11')).status).toBe(401);
+  expect((await db.select().from(rateLimitRecord)).map(row=>row.count).sort()).toEqual([1,5]);
+ } finally {if(previous===undefined)delete process.env.AUTH_PROXY_CONTRACT;else process.env.AUTH_PROXY_CONTRACT=previous;}
+});
+it('proxy_contract_rejects_missing_malformed_and_multi_value_identity_without_auth_buckets',async()=>{
+ const previous=process.env.AUTH_PROXY_CONTRACT;
+ process.env.AUTH_PROXY_CONTRACT='private-overwriting-proxy-v1';
+ try {
+  for(const ip of [null,'198.51.100.11, 198.51.100.12','not-an-ip','']){
+   const req=request('sign-in/email',{email:'absent@example.invalid',password:randomBytes(24).toString('base64url')});
+   if(ip!==null)req.headers.set('x-cc-client-ip',ip);
+   req.headers.set('x-forwarded-for','203.0.113.77');
+   expect((await authPOST(req)).status).toBe(503);
+  }
+  expect(await db.select().from(rateLimitRecord)).toHaveLength(0);
+ } finally {if(previous===undefined)delete process.env.AUTH_PROXY_CONTRACT;else process.env.AUTH_PROXY_CONTRACT=previous;}
+});
 it('spoofed_forwarded_addresses_cannot_bypass_persistent_login_limit',async()=>{
  let status=0;
  for(let index=0;index<6;index++){

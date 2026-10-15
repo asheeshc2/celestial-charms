@@ -2,7 +2,8 @@ import { test,expect } from '@playwright/test';
 import type { AppDb } from '../../src/db/client';
 import { getTestDb,resetTestDatabase } from '../helpers/db';
 import { seedStaff } from '../helpers/auth';
-import { randomBytes } from 'node:crypto';
+import { randomBytes,randomUUID } from 'node:crypto';
+import { user,userRole } from '../../src/db/schema';
 import AxeBuilder from '@axe-core/playwright';
 let db:AppDb;
 test.beforeAll(async()=>{db=await getTestDb();});
@@ -62,6 +63,21 @@ test('owner_browser_provisions_staff_through_masked_form',async({page})=>{
  await row.getByLabel('Role for '+email).selectOption('');
  await row.getByRole('button',{name:'Apply role'}).click();
  await expect(row.getByRole('paragraph').filter({hasText:'Disabled'})).toBeVisible();
+});
+test('owner_can_edit_staff_beyond_the_first_hundred_records',async({page})=>{
+ const owner=await seedStaff(db,['OWNER']);
+ await seedStaff(db,['CATALOG_MANAGER']);
+ const rows=Array.from({length:101},(_,index)=>({id:randomUUID(),name:`Staff ${index}`,email:`bulk-${String(index).padStart(3,'0')}@example.invalid`}));
+ await db.insert(user).values(rows);
+ await db.insert(userRole).values(rows.map(row=>({userId:row.id,roleName:'CATALOG_MANAGER' as const})));
+ await page.goto('/admin/login');
+ await page.getByLabel('Email',{exact:true}).fill(owner.email);
+ await page.getByLabel('Password',{exact:true}).fill(owner.password);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await expect(page).toHaveURL(/\/admin$/,{timeout:30000});
+ await page.goto('/admin/staff');
+ await expect(page.getByRole('heading',{name:rows[100].email,exact:true})).toBeVisible();
+ await expect(page.getByLabel('Role for '+rows[100].email)).toBeVisible();
 });
 test('synthetic_owner_browser_login_and_logout_revoke_private_access',async({page,context})=>{
  const staff=await seedStaff(db,['OWNER']);
