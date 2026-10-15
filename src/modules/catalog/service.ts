@@ -25,7 +25,8 @@ async function checkRefs(tx:AppTx,data:ProductInput,productId:string):Promise<vo
  if(data.mediaIds.length){
   const rows=await tx.select().from(mediaAsset).where(inArray(mediaAsset.id,data.mediaIds)).for('update');
   if(rows.length!==data.mediaIds.length || rows.some(row=>!['PROCESSED','ATTACHED','PUBLISHED'].includes(row.state)||!row.processedKey||!row.mimeType||!row.width||!row.height))invalid('mediaIds');
-  const ownership=await tx.select().from(productMedia).where(inArray(productMedia.mediaId,data.mediaIds));
+  // A locking read is current under InnoDB REPEATABLE READ, unlike the earlier role snapshot.
+  const ownership=await tx.select().from(productMedia).where(inArray(productMedia.mediaId,data.mediaIds)).for('update');
   if(ownership.some(row=>row.productId!==productId))invalid('mediaIds');
  }
 }

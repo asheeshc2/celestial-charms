@@ -1,0 +1,1 @@
+ALTER TABLE `product_media` ADD CONSTRAINT `product_media_media_id_unique` UNIQUE(`media_id`);

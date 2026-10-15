@@ -43,6 +43,13 @@
       "when": 1792048468359,
       "tag": "0005_cold_stranger",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1792051779647,
+      "tag": "0006_tranquil_cable",
+      "breakpoints": true
     }
   ]
 }

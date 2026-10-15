@@ -3,6 +3,8 @@ import AxeBuilder from '@axe-core/playwright';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
 import {seedStaff} from '../helpers/auth';
 import type {AppDb} from '../../src/db/client';
+import {product,category,collection} from '../../src/db/schema';
+import {randomUUID} from 'node:crypto';
 let db:AppDb;
 test.beforeAll(async()=>{db=await getTestDb();});
 test.beforeEach(async()=>{await resetTestDatabase(db);});
@@ -21,3 +23,16 @@ test('catalog manager edits categories and a draft product via keyboard-accessib
  const result=await new AxeBuilder({page}).analyze();expect(result.violations).toEqual([]);
 });
 test('anonymous product administration redirects to login',async({page,request})=>{await page.goto('/admin/products/new');await expect(page).toHaveURL(/\/admin\/login$/);const response=await request.get('/api/admin/products');expect(response.status()).toBe(401);expect(response.headers()['cache-control']).toContain('no-store');});
+test('product 205 is navigable and taxonomy 205 editable and selectable',async({page})=>{
+ test.setTimeout(90000);
+ const staff=await seedStaff(db,['CATALOG_MANAGER']);
+ await db.insert(product).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Item ${String(i).padStart(3,'0')}`,slug:`item-${i}`,fulfillmentMode:'READY_STOCK' as const})));
+ await db.insert(category).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Category ${String(i).padStart(3,'0')}`,slug:`category-${i}`})));
+ await db.insert(collection).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Collection ${String(i).padStart(3,'0')}`,slug:`collection-${i}`})));
+ await page.goto('/admin/login');await page.getByLabel('Email',{exact:true}).fill(staff.email);await page.getByLabel('Password',{exact:true}).fill(staff.password);await page.getByRole('button',{name:'Sign in'}).click();await expect(page).toHaveURL(/\/admin$/);
+ await page.goto('/admin/products');await page.getByRole('link',{name:'Next products'}).click();await expect(page).toHaveURL(/page=2/);await page.getByRole('link',{name:'Next products'}).click();await expect(page).toHaveURL(/page=3/);
+ await page.getByRole('link',{name:'Item 204'}).click();await expect(page.getByRole('heading',{name:'Edit product'})).toBeVisible();
+ await page.goto('/admin/categories');await page.getByRole('button',{name:'Edit Category 204'}).click();await expect(page.getByLabel('Name',{exact:true})).toHaveValue('Category 204');
+ await page.goto('/admin/collections');await page.getByRole('button',{name:'Edit Collection 204'}).click();await expect(page.getByLabel('Name',{exact:true})).toHaveValue('Collection 204');
+ await page.goto('/admin/products/new');await expect(page.getByLabel('Category 204')).toBeVisible();await expect(page.getByLabel('Collection 204')).toBeVisible();
+});

@@ -179,6 +179,7 @@ export const productMedia = mysqlTable(
   },
   (t) => [
     primaryKey({ columns: [t.productId, t.mediaId] }),
+    unique('product_media_media_id_unique').on(t.mediaId),
     unique('product_media_position_unique').on(t.productId, t.position),
     check('media_position_bound', sql`${t.position} >= 0`),
   ],

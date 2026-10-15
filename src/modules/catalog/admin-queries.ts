@@ -4,7 +4,8 @@ import {category,collection,product,productCategory,productCollection,productMed
 import type {Actor} from '../shared/types';
 import {assertPermission} from '../auth/permissions';
 import {parseId} from './validation';
-export async function listAdminProducts(db:AppDb,actor:Actor){assertPermission(actor,'catalog.read');return db.select({id:product.id,name:product.name,slug:product.slug,status:product.status,version:product.version}).from(product).orderBy(asc(product.name)).limit(200);}
+export const ADMIN_PRODUCT_PAGE_SIZE=100;
+export async function listAdminProducts(db:AppDb,actor:Actor,page=1){assertPermission(actor,'catalog.read');if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger((page-1)*ADMIN_PRODUCT_PAGE_SIZE))throw new RangeError('Invalid product page');return db.select({id:product.id,name:product.name,slug:product.slug,status:product.status,version:product.version}).from(product).orderBy(asc(product.name),asc(product.id)).limit(ADMIN_PRODUCT_PAGE_SIZE+1).offset((page-1)*ADMIN_PRODUCT_PAGE_SIZE);}
 export async function getAdminProduct(db:AppDb,actor:Actor,id:string){assertPermission(actor,'catalog.read');parseId(id);const [item]=await db.select().from(product).where(eq(product.id,id));if(!item)return null;
  const [variants,categories,collections,media]=await Promise.all([
   db.select().from(productVariant).where(eq(productVariant.productId,id)).orderBy(asc(productVariant.position)),
@@ -15,6 +16,6 @@ export async function getAdminProduct(db:AppDb,actor:Actor,id:string){assertPerm
  return {...item,variants:variants.map(v=>({id:v.id,name:v.name,sku:v.sku,priceMinor:v.priceMinor,mode:v.mode,leadTime:v.leadTime,shippingWeightGrams:v.weightGrams,version:v.version})),categoryIds:categories.map(c=>c.categoryId),collectionIds:collections.map(c=>c.collectionId),mediaIds:media.map(m=>m.mediaId)};
 }
 export async function listTaxonomy(db:AppDb,actor:Actor,kind:'category'|'collection'){
- assertPermission(actor,'catalog.read');if(kind==='category')return db.select().from(category).orderBy(asc(category.name)).limit(200);
- return (await db.select().from(collection).orderBy(asc(collection.name)).limit(200)).map(row=>({...row,parentId:null}));
+ assertPermission(actor,'catalog.read');if(kind==='category')return db.select().from(category).orderBy(asc(category.name),asc(category.id));
+ return (await db.select().from(collection).orderBy(asc(collection.name),asc(collection.id))).map(row=>({...row,parentId:null}));
 }

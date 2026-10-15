@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { getTestDb, resetTestDatabase } from '../helpers/db';
+import { getTestDb, resetTestDatabase, assertTestDb } from '../helpers/db';
 import { seedActor,seedPolicy,seedCatalog } from '../helpers/fixtures';
-import { product, productVariant, productCategory, auditEvent, mediaAsset, productMedia,orderRequest,requestItem,inventoryBalance } from '../../src/db/schema';
+import { product, productVariant, productCategory, auditEvent, mediaAsset, productMedia,orderRequest,requestItem,inventoryBalance,userRole,category as importCategory,collection as importCollection } from '../../src/db/schema';
 import {randomUUID} from 'node:crypto';
 import { saveProduct, publishProduct, archiveProduct, saveTaxonomy } from '../../src/modules/catalog/service';
 import { getAdminProduct, listAdminProducts, listTaxonomy } from '../../src/modules/catalog/admin-queries';
 import { ServiceError } from '../../src/lib/errors';
-import type { AppDb } from '../../src/db/client';
+import type { AppDb,AppTx } from '../../src/db/client';
 import type { Actor } from '../../src/modules/shared/types';
 import { seedStaff } from '../helpers/auth';
 import { createAuth } from '../../src/modules/auth/config';
@@ -27,6 +27,54 @@ describe('catalog admin on real MySQL',()=>{
  it('checks optimistic version and preserves variants and snapshots on archive',async()=>{const saved=await saveProduct(db,actor,input());const detail=await getAdminProduct(db,actor,saved.id);const updated=await saveProduct(db,actor,{...input(),id:saved.id,name:'Edited candle',variants:detail!.variants.map(v=>({id:v.id,sku:v.sku,priceMinor:v.priceMinor,mode:v.mode,leadTime:v.leadTime,shippingWeightGrams:v.shippingWeightGrams}))},1);expect(updated.version).toBe(2);await fails(saveProduct(db,actor,{...input(),id:saved.id},1),'CONFLICT');await archiveProduct(db,actor,saved.id,2);expect((await db.select().from(productVariant).where(eq(productVariant.productId,saved.id))).length).toBe(2);expect((await db.select().from(product).where(eq(product.id,saved.id)))[0].status).toBe('ARCHIVED');});
  it('prevents category cycles and stale taxonomy edit',async()=>{const parent=await saveTaxonomy(db,actor,{kind:'category',name:'Parent',slug:'parent'});const child=await saveTaxonomy(db,actor,{kind:'category',name:'Child',slug:'child',parentId:parent.id});await fails(saveTaxonomy(db,actor,{kind:'category',id:parent.id,name:'Parent',slug:'parent',parentId:child.id},1),'VALIDATION');await fails(saveTaxonomy(db,actor,{kind:'category',id:child.id,name:'Child',slug:'child'},0),'VALIDATION');expect((await listTaxonomy(db,actor,'category')).find(x=>x.id===parent.id)?.parentId).toBeNull();});
  it('rejects staged media and accepts only processed media',async()=>{const id='00000000-0000-4000-8000-000000000002';await db.insert(mediaAsset).values({id});await fails(saveProduct(db,actor,{...input(),mediaIds:[id]}),'VALIDATION');await db.update(mediaAsset).set({state:'PROCESSED',processedKey:'synthetic-key',mimeType:'image/webp',width:100,height:100}).where(eq(mediaAsset.id,id));const saved=await saveProduct(db,actor,{...input(),mediaIds:[id]});expect((await db.select().from(productMedia).where(eq(productMedia.productId,saved.id))).length).toBe(1);});
+ it('rejects a concurrent claim after a repeatable-read snapshot on a second connection',async()=>{
+  const second=await getTestDb();
+  const id=randomUUID();
+  await db.insert(mediaAsset).values({id,state:'PROCESSED',processedKey:`race-${id}`,mimeType:'image/webp',width:100,height:100});
+  let snapshotReady!:()=>void;const snapshot=new Promise<void>(resolve=>{snapshotReady=resolve;});
+  let resume!:()=>void;const release=new Promise<void>(resolve=>{resume=resolve;});
+  // Take the same plain role read that authorized() takes, before the other transaction commits.
+  const staleDb={...second,transaction:async <T>(work:(tx:Parameters<Parameters<AppDb['transaction']>[0]>[0])=>Promise<T>)=>second.transaction(async tx=>{
+   await tx.select().from(userRole).where(eq(userRole.userId,actor.id));snapshotReady();await release;return work(tx);
+  })} as AppDb;
+  const contender=saveProduct(staleDb,actor,{...input(),name:'Contender',slug:'contender',mediaIds:[id],variants:[{...input().variants[0],sku:'CONTENDER'}]});
+  try{
+   await snapshot;
+   const winner=await saveProduct(db,actor,{...input(),mediaIds:[id]});
+   resume();
+   await fails(contender,'VALIDATION');
+   expect(await db.select().from(productMedia).where(eq(productMedia.mediaId,id))).toMatchObject([{productId:winner.id,mediaId:id}]);
+  }finally{resume();await Promise.allSettled([contender]);await second.$client.end();}
+ });
+ it('database rejects duplicate media ownership even without service checks',async()=>{
+  const id=randomUUID();await db.insert(mediaAsset).values({id});
+  const a=randomUUID(),b=randomUUID();
+  await db.insert(product).values([{id:a,name:'One',slug:'one',fulfillmentMode:'READY_STOCK'},{id:b,name:'Two',slug:'two',fulfillmentMode:'READY_STOCK'}]);
+  await db.insert(productMedia).values({productId:a,mediaId:id,altText:'One',position:0});
+  await expect(db.insert(productMedia).values({productId:b,mediaId:id,altText:'Two',position:0})).rejects.toMatchObject({cause:expect.objectContaining({code:'ER_DUP_ENTRY'})});
+  expect(await db.select().from(productMedia).where(eq(productMedia.mediaId,id))).toMatchObject([{productId:a}]);
+ });
+ it('paginates beyond 200 products and includes every taxonomy for selection',async()=>{
+  await db.insert(product).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Item ${String(i).padStart(3,'0')}`,slug:`item-${i}`,fulfillmentMode:'READY_STOCK' as const})));
+  await db.insert(importCategory).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Category ${String(i).padStart(3,'0')}`,slug:`category-${i}`})));
+  await db.insert(importCollection).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Collection ${String(i).padStart(3,'0')}`,slug:`collection-${i}`})));
+  const first=await listAdminProducts(db,actor,1),third=await listAdminProducts(db,actor,3);
+  expect(first[0].name).toBe('Item 000');
+  expect(third.some(row=>row.name==='Item 204')).toBe(true);
+  expect((await listTaxonomy(db,actor,'category')).some(row=>row.name==='Category 204')).toBe(true);
+  expect((await listTaxonomy(db,actor,'collection')).some(row=>row.name==='Collection 204')).toBe(true);
+ });
+ it('rolls back product and audit when audit insertion fails',async()=>{
+  await assertTestDb(db);
+  const failingDb={...db,transaction:<T>(work:(tx:AppTx)=>Promise<T>)=>db.transaction(tx=>work(new Proxy(tx,{get(target,key){
+   if(key==='insert')return (table:typeof auditEvent)=>table===auditEvent?{values:async()=>{throw Error('forced audit failure');}}:target.insert(table);
+   return Reflect.get(target,key);
+  }}) as AppTx))} as AppDb;
+  await expect(saveProduct(failingDb,actor,input())).rejects.toThrow('forced audit failure');
+  expect(await db.select().from(product)).toHaveLength(0);
+  expect(await db.select().from(productVariant)).toHaveLength(0);
+  expect(await db.select().from(auditEvent)).toHaveLength(0);
+ });
  it('publishes only reviewed drafts and archives without deleting records',async()=>{const saved=await saveProduct(db,actor,input());await publishProduct(db,actor,saved.id,1);expect((await db.select().from(product).where(eq(product.id,saved.id)))[0].status).toBe('PUBLISHED');await fails(publishProduct(db,actor,saved.id,1),'CONFLICT');await archiveProduct(db,actor,saved.id,2);expect((await db.select().from(product).where(eq(product.id,saved.id)))[0].status).toBe('ARCHIVED');});
 });
 
