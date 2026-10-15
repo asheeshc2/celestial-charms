@@ -93,6 +93,8 @@ export async function seedCatalog(db: AppDb, options: CatalogFixture = {}) {
         productId,
         name: 'Synthetic variant',
         sku: options.sku ?? 'SYNTHETIC-' + variantId,
+        mode,
+        leadTime: mode === 'READY_STOCK' ? null : 'Synthetic lead time; review required',
         priceMinor:
           options.priceMinor === undefined
             ? mode === 'SOURCED_ON_REQUEST'

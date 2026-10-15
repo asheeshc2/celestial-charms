@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { and,eq,inArray } from 'drizzle-orm';
+import { and,desc,eq,inArray } from 'drizzle-orm';
 import type { AppDb,AppTx } from '../../db/client';
-import { category,collection,mediaAsset,product,productCategory,productCollection,productMedia,productVariant,userRole } from '../../db/schema';
+import { capacityBalance,category,collection,inventoryAdjustment,inventoryBalance,mediaAsset,product,productCategory,productCollection,productMedia,productVariant,userRole } from '../../db/schema';
 import { appendAudit,withTransaction } from '../../db/transaction';
 import { ServiceError } from '../../lib/errors';
 import type {Actor} from '../shared/types';
@@ -53,6 +53,23 @@ export async function saveProduct(db:AppDb,actor:Actor,input:ProductInput,expect
   const existingVariants=await tx.select().from(productVariant).where(eq(productVariant.productId,id));
   const retained=new Set(data.variants.map(v=>v.id).filter(Boolean));
   if(existingVariants.some(v=>!retained.has(v.id)))invalid('variants'); // Never drop referenced snapshots or balances.
+  // Product lock is held before variant/balance locks, matching inventory adjustments.
+  for(const item of [...data.variants].filter(v=>v.id).sort((a,b)=>a.id!.localeCompare(b.id!))){
+   const old=existingVariants.find(v=>v.id===item.id);if(!old)invalid('variants');
+   if(old.mode!==item.mode){
+    await tx.select({id:productVariant.id}).from(productVariant).where(eq(productVariant.id,old.id)).for('update');
+    const [stock]=await tx.select().from(inventoryBalance).where(eq(inventoryBalance.variantId,old.id)).for('update');
+    const [capacity]=await tx.select().from(capacityBalance).where(eq(capacityBalance.variantId,old.id)).for('update');
+    if(stock && capacity)invalid('variants');
+    if(stock && item.mode!=='READY_STOCK' || capacity && item.mode!=='MADE_TO_ORDER'){
+     const oldBalance=stock??capacity;
+     const [review]=await tx.select().from(inventoryAdjustment).where(and(eq(inventoryAdjustment.variantId,old.id),eq(inventoryAdjustment.kind,stock?'STOCK':'CAPACITY'))).orderBy(desc(inventoryAdjustment.balanceVersion)).limit(1);
+     if(oldBalance.quantity!==0 || !review || review.afterQuantity!==0 || review.balanceVersion!==oldBalance.version || !review.reason.trim())invalid('variants');
+     if(stock)await tx.delete(inventoryBalance).where(eq(inventoryBalance.variantId,old.id));
+     else await tx.delete(capacityBalance).where(eq(capacityBalance.variantId,old.id));
+    }
+   }
+  }
   for(const [position,item] of data.variants.entries()){
    const values={sku:item.sku,priceMinor:item.priceMinor,mode:item.mode,leadTime:item.leadTime,weightGrams:item.shippingWeightGrams,position};
    if(item.id){
@@ -69,7 +86,7 @@ export async function saveProduct(db:AppDb,actor:Actor,input:ProductInput,expect
   for(const [position,mediaId] of data.mediaIds.entries())await tx.insert(productMedia).values({productId:id,mediaId,altText:oldMedia.find(row=>row.mediaId===mediaId)?.altText??data.name,position});
   for(const mediaId of data.mediaIds)await tx.update(mediaAsset).set({state:data.status==='PUBLISHED'?'PUBLISHED':'ATTACHED'}).where(eq(mediaAsset.id,mediaId));
   for(const old of oldMedia)if(!data.mediaIds.includes(old.mediaId))await tx.update(mediaAsset).set({state:'PROCESSED'}).where(eq(mediaAsset.id,old.mediaId));
-  await appendAudit(tx,{actorId:actor.id,action:data.id?'PRODUCT_UPDATE':'PRODUCT_CREATE',entityType:'product',entityId:id,metadata:{reasonCode:'CATALOG_EDIT',version,changedFields:['name','slug','description','materials','care','sku','priceMinor','categories','collections','media']}});
+  await appendAudit(tx,{actorId:actor.id,action:data.id?'PRODUCT_UPDATE':'PRODUCT_CREATE',entityType:'product',entityId:id,metadata:{reasonCode:'CATALOG_EDIT',version,changedFields:['name','slug','description','materials','care','sku','priceMinor','fulfillmentMode','leadTime','categories','collections','media']}});
   return {id,version};
  });}catch(error){duplicate(error);}
 }
