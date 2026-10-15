@@ -4,6 +4,9 @@ import {basename, dirname, join, resolve, relative, isAbsolute, sep, parse} from
 import mysql from 'mysql2/promise';
 import type {RowDataPacket} from 'mysql2';
 import type {BackupManifest} from './backup';
+import {assertReferencedMedia} from './media-integrity';
+import {assertOwnedContainer,configurationError} from './test-target';
+import {assertNoSymlinkComponents,readRegularNoFollow} from './safe-backup-path';
 import {publishedKeyPattern} from '../src/modules/media/storage';
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const identifier=(name:string)=>{if(! /^[A-Za-z0-9_]+$/.test(name))throw new Error('Invalid SQL identifier.');return '`'+name+'`';};
@@ -14,15 +17,20 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
  const url=process.env.RESTORE_DATABASE_URL;
  if(!url)throw new Error('RESTORE_DATABASE_URL is required; never reuse application credentials implicitly.');
  const parsed=new URL(url);
- if(parsed.protocol!=='mysql:'||!parsed.hostname)throw new Error('Invalid restore connection.');
+ if(parsed.protocol!=='mysql:'||parsed.hostname!=='127.0.0.1'||parsed.port!=='3319'||parsed.username!=='root'||parsed.search||parsed.hash||parsed.pathname!=='/')throw new Error('Restore requires owned isolated server.');
+ assertOwnedContainer('mysql-restore');
+ const expected=JSON.parse(await readFile('.tools/restore-target.json','utf8')) as {serverUuid:string};
  const root=resolve(dirname(manifestPath));
  if(resolve(manifestPath)!==join(root,'manifest.json'))throw new Error('Invalid manifest location.');
- const manifest=JSON.parse(await readFile(manifestPath,'utf8')) as BackupManifest;
- if(manifest.format!=='cc-logical-v1'||!Array.isArray(manifest.tables)||!manifest.tables.length||!Array.isArray(manifest.files))throw new Error('Invalid backup format.');
- const dbBytes=await readFile(join(root,'database.json'));
+ await assertNoSymlinkComponents(root);
+ await assertNoSymlinkComponents(join(root,'media'));
+ const manifest=JSON.parse((await readRegularNoFollow(manifestPath)).toString()) as BackupManifest;
+ if(manifest.format!=='cc-logical-v1'||typeof manifest.sourceServerUuid!=='string'||! /^[0-9a-f-]{36}$/.test(manifest.sourceServerUuid)||!Array.isArray(manifest.tables)||!manifest.tables.length||!Array.isArray(manifest.files))throw new Error('Invalid backup source identity or format.');
+ const dbBytes=await readRegularNoFollow(join(root,'database.json'));
  if(digest(dbBytes)!==manifest.databaseSha256)throw new Error('Database checksum mismatch.');
  const tables=JSON.parse(dbBytes.toString()) as BackupManifest['tables'];
  if(tables.length!==manifest.tables.length||tables.some((table,index)=>table.name!==manifest.tables[index].name||table.ddl!==manifest.tables[index].ddl||table.rows.length!==manifest.tables[index].count))throw new Error('Database manifest mismatch.');
+ assertReferencedMedia(tables,manifest.files);
  const media=resolve(mediaRoot);
  const overlaps=(a:string,b:string)=>{const difference=relative(a,b);return difference===''||!isAbsolute(difference)&&difference!=='..'&&!difference.startsWith('..'+sep);};
  for(const protectedPath of [process.env.MEDIA_ROOT,process.env.PRIVATE_STAGING_ROOT])if(protectedPath&&(overlaps(resolve(protectedPath),media)||overlaps(media,resolve(protectedPath))))throw new Error('Restore media target overlaps active storage.');
@@ -38,12 +46,14 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
  for(const file of manifest.files){
   if(!publishedKeyPattern.test(file.name)||known.has(file.name))throw new Error('Invalid media key.');known.add(file.name);
   const path=join(root,'media',file.name),stat=await lstat(path);
-  if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==file.bytes||digest(await readFile(path))!==file.sha256)throw new Error('Media checksum mismatch.');
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size!==file.bytes||digest(await readRegularNoFollow(path))!==file.sha256)throw new Error('Media checksum mismatch.');
  }
  const mediaExisting=await lstat(media).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error;});
  if(mediaExisting&&(!mediaExisting.isDirectory()||mediaExisting.isSymbolicLink()||(await readdir(media)).length))throw new Error('Media target must be absent or empty.');
  const conn=await mysql.createConnection({uri:url,multipleStatements:false,timezone:'Z'});
  try{
+  const [identity]=await conn.query<RowDataPacket[]>('SELECT @@server_uuid uuid');
+  if(!expected.serverUuid||identity[0]?.uuid!==expected.serverUuid||identity[0]?.uuid===manifest.sourceServerUuid)configurationError();
   const [existing]=await conn.query<RowDataPacket[]>('SELECT schema_name FROM information_schema.schemata WHERE schema_name=?',[targetDatabase]);
   if(existing.length)throw new Error('Restore target already exists; overwrite prohibited.');
   const names=new Set(tables.map(table=>table.name));
@@ -62,7 +72,12 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
   // Verify counts before copying media. A failed restore leaves an isolated schema for diagnosis.
   for(const table of tables){const [count]=await conn.query<RowDataPacket[]>('SELECT COUNT(*) AS n FROM '+identifier(table.name));if(count[0].n!==table.count)throw new Error('Restored row count mismatch.');}
   if(!mediaExisting)await mkdir(media,{recursive:true,mode:0o700});
-  for(const file of manifest.files)await writeFile(join(media,file.name),await readFile(join(root,'media',file.name)),{flag:'wx',mode:0o600});
+  for(const file of manifest.files){
+   const bytes=await readRegularNoFollow(join(root,'media',file.name));
+   if(bytes.length!==file.bytes||digest(bytes)!==file.sha256)throw new Error('Media changed during restore.');
+   await writeFile(join(media,file.name),bytes,{flag:'wx',mode:0o600});
+   if(digest(await readRegularNoFollow(join(media,file.name)))!==file.sha256)throw new Error('Copied media checksum mismatch.');
+  }
  }finally{await conn.end();}
 }
 if(process.argv[1]&&basename(process.argv[1])==='restore.ts'){

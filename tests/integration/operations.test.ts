@@ -1,61 +1,119 @@
 import {afterAll, beforeAll, beforeEach, expect, test} from 'vitest';
-import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, rm, writeFile, symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
 import type {RowDataPacket} from 'mysql2';
+import mysql from 'mysql2/promise';
 import type {AppDb} from '../../src/db/client';
 import {getTestDb, resetTestDatabase} from '../helpers/db';
 import {seedCatalog} from '../helpers/fixtures';
 import {getHealth} from '../../src/modules/operations/health';
 import {backupTo} from '../../scripts/backup';
 import {restoreFrom} from '../../scripts/restore';
+import {assertOwnedContainer} from '../../scripts/test-target';
 let db:AppDb;
 beforeAll(async()=>{db=await getTestDb();});
 beforeEach(async()=>{await resetTestDatabase(db);});
 afterAll(async()=>{await resetTestDatabase(db);await db.$client.end();});
+const restoreUrl=async()=>{
+ const secret=(await readFile('.tools/secrets/mysql-root','utf8')).trim();
+ return `mysql://root:${encodeURIComponent(secret)}@127.0.0.1:3319/`;
+};
+async function attachImage(itemId:string,key:string){
+ const id=randomUUID();
+ await db.$client.query("INSERT INTO media_asset (id,state,processed_key,mime_type,byte_size,width,height) VALUES (?,'PUBLISHED',?,'image/webp',16,1,1)",[id,key]);
+ await db.$client.query('INSERT INTO product_media (product_id,media_id,alt_text,position) VALUES (?,?,?,0)',[itemId,id,'Synthetic image']);
+}
+
 test('readiness degrades without leaking connection errors',async()=>{
  expect(await getHealth(db)).toEqual({status:'ok'});
  const broken={execute:async()=>{throw new Error('mysql://secret@private-host:3306/hidden');}} as unknown as AppDb;
  expect(await getHealth(broken)).toEqual({status:'degraded'});
 });
-test('snapshot backup restores row counts and media checksums only into a fresh isolated schema',async()=>{
+test('backup refuses a published attached processed image missing on disk',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'cc-ops-missing-'));
+ try{
+  const item=await seedCatalog(db,{status:'PUBLISHED'});
+  await attachImage(item.productId,`${randomUUID()}.webp`);
+  await mkdir(join(dir,'media'));
+  await expect(backupTo(join(dir,'backup'),{db,mediaRoot:join(dir,'media')})).rejects.toThrow(/media|image/i);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('backup rejects symlinked media root and destination ancestor',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'cc-ops-path-'));
+ try{
+  await mkdir(join(dir,'real-media'));
+  await symlink(join(dir,'real-media'),join(dir,'linked-media'));
+  await expect(backupTo(join(dir,'backup'),{db,mediaRoot:join(dir,'linked-media')})).rejects.toThrow(/unsafe|symlink/i);
+  await mkdir(join(dir,'real-output'));
+  await symlink(join(dir,'real-output'),join(dir,'linked-output'));
+  await expect(backupTo(join(dir,'linked-output','backup'),{db,mediaRoot:join(dir,'real-media')})).rejects.toThrow(/unsafe|symlink/i);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+test('restore refuses the source server even with a fresh test suffix before creating a schema',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'cc-ops-source-'));
+ const targetDatabase='cc_'+randomUUID().replaceAll('-','')+'_restore_test';
+ try{
+  await mkdir(join(dir,'media'));
+  const {manifestPath}=await backupTo(join(dir,'backup'),{db,mediaRoot:join(dir,'media')});
+  const sourceUrl=new URL(await restoreUrl());sourceUrl.port='3318';
+  process.env.RESTORE_DATABASE_URL=sourceUrl.href;
+  await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:join(dir,'restored'),confirmIsolated:true})).rejects.toThrow(/isolated|source|target/i);
+  const [rows]=await db.$client.query<RowDataPacket[]>('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?',[targetDatabase]);
+  expect(rows).toHaveLength(0);
+ }finally{delete process.env.RESTORE_DATABASE_URL;await rm(dir,{recursive:true,force:true});}
+});
+test('snapshot backup restores attached image on distinct owned server, rejecting missing manifest entry',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'cc-ops-'));
  const media=join(dir,'media'),backup=join(dir,'backup'),target=join(dir,'restored-media');
  const targetDatabase='cc_'+randomUUID().replaceAll('-','')+'_restore_test';
+ let created=false;
  try{
-  await mkdir(media);await writeFile(join(media,`${randomUUID()}.webp`),Buffer.from('synthetic fixture bytes'));
-  await seedCatalog(db,{status:'PUBLISHED',quantity:5});
+  await mkdir(media);
+  const key=`${randomUUID()}.webp`,bytes=Buffer.from('synthetic fixture bytes');
+  await writeFile(join(media,key),bytes);
+  const item=await seedCatalog(db,{status:'PUBLISHED',quantity:5});
+  await attachImage(item.productId,key);
   const [sourceRows]=await db.$client.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM product');
   const {manifestPath}=await backupTo(backup,{db,mediaRoot:media});
-  const secret=(await readFile('.tools/secrets/mysql-root','utf8')).trim();
-  process.env.RESTORE_DATABASE_URL=`mysql://root:${encodeURIComponent(secret)}@127.0.0.1:3318/celestial_charms_integration_test`;
+  process.env.RESTORE_DATABASE_URL=await restoreUrl();
   const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-  expect(manifest.files.length).toBe(1);
+  expect(manifest.files.map((file:{name:string})=>file.name)).toEqual([key]);
   const protectedRoot=join(dir,'protected-media');await mkdir(protectedRoot);
   process.env.MEDIA_ROOT=protectedRoot;
   await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:protectedRoot,confirmIsolated:true})).rejects.toThrow();
   delete process.env.MEDIA_ROOT;
   await expect(restoreFrom(manifestPath,{targetDatabase:'celestial_charms_development',mediaRoot:target,confirmIsolated:true})).rejects.toThrow();
-  await restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true});
-  const root=(await import('mysql2/promise')).default;
-  const verify=await root.createConnection({uri:process.env.RESTORE_DATABASE_URL});
-  const [rows]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM `'+targetDatabase+'`.`product`');
-  await verify.end();
-  expect(rows[0].count).toBe(sourceRows[0].count);
-  const [file]=manifest.files;
-  expect(createHash('sha256').update(await readFile(join(target,file.name))).digest('hex')).toBe(file.sha256);
+  await writeFile(manifestPath,JSON.stringify({...manifest,files:[]}));
+  await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true})).rejects.toThrow(/media/i);
+  await writeFile(manifestPath,JSON.stringify(manifest));
+  await writeFile(manifestPath,JSON.stringify({...manifest,sourceServerUuid:null}));
+  await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true})).rejects.toThrow(/source|format|identity/i);
+  await writeFile(manifestPath,JSON.stringify(manifest));
+  await rm(join(backup,'media',key));
   await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true})).rejects.toThrow();
-  await expect(restoreFrom(manifestPath,{targetDatabase:'cc_other_restore_test',mediaRoot:target,confirmIsolated:false as unknown as true})).rejects.toThrow();
- }finally{
-  // Only the freshly named, test-purpose schema is dropped; never touch an existing schema.
-  const secret=(await readFile('.tools/secrets/mysql-root','utf8')).trim();
-  const root=(await import('mysql2/promise')).default;
-  const connection=await root.createConnection({uri:`mysql://root:${encodeURIComponent(secret)}@127.0.0.1:3318/celestial_charms_integration_test`});
+  await writeFile(join(backup,'media',key),bytes);
+  await restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true});created=true;
+  const verify=await mysql.createConnection({uri:process.env.RESTORE_DATABASE_URL});
   try{
-   const [rows]=await connection.query<RowDataPacket[]>('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?',[targetDatabase]);
-   if(rows.length)await connection.query('DROP DATABASE `'+targetDatabase+'`');
-  }finally{await connection.end();}
+   const [rows]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM `'+targetDatabase+'`.`product`');
+   expect(rows[0].count).toBe(sourceRows[0].count);
+  }finally{await verify.end();}
+  expect(createHash('sha256').update(await readFile(join(target,key))).digest('hex')).toBe(manifest.files[0].sha256);
+  await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true})).rejects.toThrow();
+ }finally{
+  // Drop only the schema this invocation successfully created on the verified recovery server.
+  if(created){
+   assertOwnedContainer('mysql-restore');
+   const expected=JSON.parse(await readFile('.tools/restore-target.json','utf8')) as {serverUuid:string};
+   const connection=await mysql.createConnection({uri:await restoreUrl()});
+   try{
+    const [identity]=await connection.query<RowDataPacket[]>('SELECT @@server_uuid uuid');
+    if(identity[0]?.uuid!==expected.serverUuid)throw new Error('Unsafe restore cleanup target.');
+    await connection.query('DROP DATABASE `'+targetDatabase+'`');
+   }finally{await connection.end();}
+  }
   delete process.env.RESTORE_DATABASE_URL;
   delete process.env.MEDIA_ROOT;
   await rm(dir,{recursive:true,force:true});

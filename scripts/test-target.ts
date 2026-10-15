@@ -6,18 +6,21 @@ export const TEST_SCHEMAS = [
   'celestial_charms_e2e_test',
 ] as const;
 export const CONTAINER = 'celestial-charms-foundation-mysql-test-1';
+export const RESTORE_CONTAINER = 'celestial-charms-foundation-mysql-restore-1';
 export function configurationError(): never {
   throw new ServiceError('CONFIGURATION', 'Unsafe local test target.');
 }
 // Never inspect/print container environment: it may contain credentials.
-export function assertOwnedContainer(): void {
+export function assertOwnedContainer(service: 'mysql-test' | 'mysql-restore' = 'mysql-test'): void {
+  const container = service === 'mysql-test' ? CONTAINER : RESTORE_CONTAINER;
+  const port = service === 'mysql-test' ? '3318' : '3319';
   const raw = execFileSync(
     'docker',
     [
       'inspect',
       '--format',
       '{{json .Config.Labels}}|{{json .NetworkSettings.Ports}}',
-      CONTAINER,
+      container,
     ],
     { encoding: 'utf8' },
   );
@@ -27,11 +30,11 @@ export function assertOwnedContainer(): void {
     .map((value) => JSON.parse(value));
   if (
     labels['com.docker.compose.project'] !== 'celestial-charms-foundation' ||
-    labels['com.docker.compose.service'] !== 'mysql-test' ||
+    labels['com.docker.compose.service'] !== service ||
     labels['com.docker.compose.project.working_dir'] !== resolve('.') ||
     ports['3306/tcp']?.length !== 1 ||
     ports['3306/tcp'][0].HostIp !== '127.0.0.1' ||
-    ports['3306/tcp'][0].HostPort !== '3318'
+    ports['3306/tcp'][0].HostPort !== port
   )
     configurationError();
 }
