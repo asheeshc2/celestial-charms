@@ -1,0 +1,2 @@
+import Link from 'next/link';
+export function EmptyState({filtered=false}:{filtered?:boolean}){return <div role="status" style={{padding:'45px 0',borderTop:'1px solid var(--line)'}}><h2>{filtered?'No pieces match these filters':'No pieces are published yet'}</h2><p>{filtered?'Try a different search or clear the filters.':'The collection will appear here when pieces are ready to share.'}</p>{filtered&&<Link href="/shop">Clear filters</Link>}</div>}
