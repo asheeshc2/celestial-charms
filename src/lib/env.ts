@@ -1,5 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { ServiceError } from './errors.js';
+import { ServiceError } from './errors.ts';
 export type AppEnv = {
   DATABASE_URL: string;
   AUTH_SECRET: string;
@@ -49,8 +49,9 @@ export function readEnv(source: Record<string, string | undefined>): AppEnv {
   } catch {
     fail();
   }
-  const media = resolve(result.MEDIA_ROOT),
-    staging = resolve(result.PRIVATE_STAGING_ROOT);
+  // Runtime-only operator paths must not make Turbopack trace the entire repository.
+  const media = resolve(/* turbopackIgnore: true */ result.MEDIA_ROOT),
+    staging = resolve(/* turbopackIgnore: true */ result.PRIVATE_STAGING_ROOT);
   const contains = (parent: string, child: string): boolean => {
     const difference = relative(parent, child);
     return (
