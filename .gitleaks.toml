@@ -1,0 +1,10 @@
+# One reviewed false positive in the approved design prose, not a credential.
+# AND requires both this exact historical document and this literal snippet.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Approved design sentence: admin authentication and catalog/inventory controls"
+condition = "AND"
+paths = ['(?:^|/)docs/superpowers/specs/2026-10-13-celestial-charms-store-design\.md$']
+regexes = ['^authentication, catalog/inventory c']

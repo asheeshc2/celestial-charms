@@ -1,0 +1,46 @@
+name: celestial-charms-package
+services:
+  mysql:
+    image: mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql-root
+      MYSQL_DATABASE: celestial_charms
+      MYSQL_USER: cc_app
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql-app
+    secrets: [mysql-root, mysql-app]
+    volumes: [mysql-data:/var/lib/mysql]
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_as_cs", "--default-time-zone=+00:00"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    networks: [private]
+  web:
+    build: .
+    restart: unless-stopped
+    env_file: ${CC_RUNTIME_ENV_FILE:?Provide a private runtime env file outside Git}
+    environment:
+      NODE_ENV: production
+      MEDIA_ROOT: /app/storage/media
+      PRIVATE_STAGING_ROOT: /app/storage/staging
+    depends_on:
+      mysql: {condition: service_healthy}
+    volumes: [media-data:/app/storage]
+    ports: ["127.0.0.1:${CC_LOOPBACK_PORT:-3102}:3100"]
+    networks: [private]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+networks:
+  private:
+    internal: true
+volumes:
+  mysql-data:
+  media-data:
+secrets:
+  mysql-root:
+    file: ${CC_MYSQL_ROOT_SECRET_FILE:?Provide private MySQL root secret path}
+  mysql-app:
+    file: ${CC_MYSQL_APP_SECRET_FILE:?Provide private MySQL application secret path}
