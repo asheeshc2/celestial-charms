@@ -1,0 +1,92 @@
+import { test, expect } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { getTestDb, resetTestDatabase } from '../helpers/db';
+import { seedCatalog } from '../helpers/fixtures';
+import { seedStaff } from '../helpers/auth';
+import { orderRequest, requestItem, requestQuote, quoteItem, inventoryBalance } from '../../src/db/schema';
+import type { AppDb } from '../../src/db/client';
+test.setTimeout(90000);
+let db: AppDb;
+test.beforeAll(async () => { db = await getTestDb(); });
+test.beforeEach(async () => { await resetTestDatabase(db); });
+test.afterAll(async () => { await resetTestDatabase(db); await db.$client.end(); });
+async function fixture() {
+  const catalog = await seedCatalog(db, { status: 'PUBLISHED', quantity: 5, priceMinor: 12345 });
+  const id = randomUUID(), itemId = randomUUID();
+  await db.insert(orderRequest).values({ id, reference: `CC-${id}`, submissionKey: id, fingerprint: id, contactName: 'Synthetic Buyer', email: 'buyer@example.test', phone: '9999999999', state: 'KA', pinCode: '560001', note: 'Private preference', policyVersion: 'test', merchandiseMinor: 12345 });
+  await db.insert(requestItem).values({ id: itemId, requestId: id, productId: catalog.productId, variantId: catalog.variantId, productName: 'Snapshot product', variantName: 'Snapshot variant', sku: 'SNAPSHOT', quantity: 1, unitPriceMinor: 12345, fulfillmentMode: 'READY_STOCK' });
+  return { id, itemId, catalog };
+}
+async function login(page: import('@playwright/test').Page, role: 'OWNER' | 'REQUEST_MANAGER' | 'CATALOG_MANAGER') {
+  const staff = await seedStaff(db, [role]);
+  await page.goto('/admin/login'); await page.getByLabel('Email', { exact: true }).fill(staff.email); await page.getByLabel('Password', { exact: true }).fill(staff.password);
+  await page.getByRole('button', { name: 'Sign in' }).click(); await expect(page).toHaveURL(/\/admin$/);
+}
+test('private queue, detail, reviewed quote, version history and conflict refresh', async ({ page }) => {
+  const f = await fixture(); await login(page, 'REQUEST_MANAGER');
+  await page.goto('/admin/requests'); await expect(page.getByText('Synthetic Buyer')).toBeVisible();
+  await page.getByRole('link', { name: `Review ${f.id}` }).click();
+  await expect(page.getByText('buyer@example.test')).toBeVisible(); await expect(page.getByText('Private preference')).toBeVisible();
+  await expect(page.getByText('5 in stock')).toBeVisible();
+  const stale = await page.context().newPage(); await stale.goto(`/admin/requests/${f.id}`);
+  await page.getByRole('button', { name: 'Begin review' }).click(); await expect(page.getByRole('status')).toContainText('Review updated');
+  await stale.getByRole('button', { name: 'Begin review' }).click(); await expect(stale.getByText('Request changed. Refresh request before editing again.')).toBeVisible();
+  await stale.getByRole('button', { name: 'Refresh request' }).click(); await expect(stale.getByText('IN_REVIEW', { exact: true })).toBeVisible();
+  await page.getByLabel('Unit price (INR minor units)').fill('15000');
+  await page.getByLabel('Shipping (INR minor units)').fill('500');
+  await page.getByRole('button', { name: 'Save quote' }).click();
+  await expect(page.getByText(/Tax pending/)).toBeVisible();
+  expect((await db.select().from(requestQuote))[0].totalMinor).toBeNull();
+  await page.getByLabel('Tax reviewed').check(); await page.getByLabel('Tax (INR minor units)').fill('1000'); await page.getByRole('button', { name: 'Save quote' }).click();
+  await expect(page.getByText(/₹165\.00/)).toBeVisible();
+  expect((await db.select().from(requestQuote)).length).toBe(2);
+  await page.getByRole('button', { name: 'Mark quoted' }).click(); await expect(page.getByRole('status')).toContainText('Review updated');
+  expect((await db.select().from(inventoryBalance).where(eq(inventoryBalance.variantId, f.catalog.variantId)))[0].quantity).toBe(5);
+  await stale.close();
+});
+test('anonymous and catalog staff cannot read guessed request contacts through page or API; no public GET', async ({ page, request }) => {
+  const f = await fixture();
+  const api = await request.get(`/api/admin/requests/${f.id}`); expect(api.status()).toBe(401); expect(api.headers()['cache-control']).toContain('no-store'); expect(await api.text()).not.toContain('buyer@example.test');
+  expect((await request.get(`/api/requests/${f.id}`)).status()).toBe(404);
+  await login(page, 'CATALOG_MANAGER'); const deniedPage = await page.goto(`/admin/requests/${f.id}`); expect(deniedPage?.status()).toBe(404); expect(await page.locator('body').innerText()).not.toContain('buyer@example.test');
+  const forbidden = await page.request.get(`/api/admin/requests/${f.id}`); expect(forbidden.status()).toBe(403); expect(await forbidden.text()).not.toContain('buyer@example.test');
+  const mutation = await page.request.post(`/api/admin/requests/${f.id}/transition`, { headers: { origin: 'http://127.0.0.1:3101' }, data: { expectedVersion: 1, to: 'IN_REVIEW' } }); expect(mutation.status()).toBe(403);
+  const settings = await page.request.get('/api/admin/settings'); expect(settings.status()).not.toBe(200);
+});
+test('owner can reopen a declined request with a reason but request manager cannot', async ({ page }) => {
+  const f = await fixture();
+  await login(page, 'REQUEST_MANAGER'); await page.goto(`/admin/requests/${f.id}`);
+  await page.getByRole('button', { name: 'Decline' }).click(); await expect(page.getByRole('status')).toContainText('Review updated');
+  await expect(page.getByRole('button', { name: 'Reopen for review' })).toHaveCount(0);
+  const denied = await page.request.post(`/api/admin/requests/${f.id}/transition`, { headers: { origin: 'http://127.0.0.1:3101' }, data: { expectedVersion: 2, action: 'REOPEN', reason: 'Review again' } });
+  expect(denied.status()).toBe(403);
+  await page.goto('/admin'); await page.getByRole('button', { name: 'Sign out' }).click();
+  await login(page, 'OWNER'); await page.goto(`/admin/requests/${f.id}`);
+  await page.getByLabel('Reason to reopen').fill('Buyer asked for new terms');
+  await page.getByRole('button', { name: 'Reopen for review' }).click();
+  await expect(page.getByRole('status')).toContainText('Review updated');
+  await expect(page.getByText('Buyer asked for new terms')).toBeVisible();
+  expect((await db.select().from(orderRequest).where(eq(orderRequest.id, f.id)))[0]).toMatchObject({ status: 'IN_REVIEW', version: 3 });
+});
+test('actual HTTP route accepts two successive maximum 50-line quotes and bounds oversized bodies', async ({ page }) => {
+  const f = await fixture();
+  const other = Array.from({ length: 49 }, () => ({ id: randomUUID(), requestId: f.id, productId: f.catalog.productId, variantId: f.catalog.variantId, productName: 'L'.repeat(255), variantName: 'V'.repeat(255), sku: 'SNAPSHOT', quantity: 99, unitPriceMinor: 12345, fulfillmentMode: 'READY_STOCK' as const }));
+  await db.insert(requestItem).values(other);
+  await login(page, 'REQUEST_MANAGER');
+  const base = `/api/admin/requests/${f.id}`;
+  const headers = { origin: 'http://127.0.0.1:3101' };
+  expect((await page.request.post(`${base}/transition`, { headers, data: { expectedVersion: 1, to: 'IN_REVIEW' } })).status()).toBe(200);
+  const lines = [{ requestItemId: f.itemId, quantity: 1, unitPriceMinor: 12345 }, ...other.map(item => ({ requestItemId: item.id, quantity: 99, unitPriceMinor: 1000000000 }))];
+  const quote = { lines, shippingMinor: null, taxMinor: null, taxReviewed: false, note: 'Review of maximum cart' };
+  const first = await page.request.post(`${base}/quote`, { headers, data: { expectedVersion: 2, quote } });
+  expect(first.status(), await first.text()).toBe(200);
+  const second = await page.request.post(`${base}/quote`, { headers, data: { expectedVersion: 3, quote } });
+  expect(second.status(), await second.text()).toBe(200);
+  expect((await db.select().from(requestQuote)).length).toBe(2);
+  expect((await db.select().from(quoteItem)).length).toBe(100);
+  expect((await db.select().from(requestQuote)).every(row => row.totalMinor === null)).toBe(true);
+  const oversized = await page.request.post(`${base}/quote`, { headers: { ...headers, 'content-type': 'application/json' }, data: JSON.stringify({ expectedVersion: 4, quote, padding: '星'.repeat(8000) }) });
+  expect(oversized.status()).toBe(400);
+  expect((await db.select().from(requestQuote)).length).toBe(2);
+});
