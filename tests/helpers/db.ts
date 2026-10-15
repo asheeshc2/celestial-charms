@@ -82,6 +82,7 @@ export async function resetTestDatabase(db: AppDb): Promise<void> {
     'verification',
     'user',
     'content_page',
+    'policy_publication',
     'business_setting',
     'rate_limit_record',
   ];

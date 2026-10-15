@@ -1,5 +1,6 @@
 import {ServiceError} from '../../lib/errors';
 import {normalizeCart} from '../cart/validation';
+import {isPolicyVersion} from '../content/policy-version';
 import type {ContactInput,SubmitRequestInput} from './types';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const states=new Set('AN AP AR AS BR CG CH DD DL DN GA GJ HR HP JH JK KA KL LA LD MH ML MN MP MZ NL OD PB PY RJ SK TN TR TS UK UP WB'.split(' '));
@@ -26,6 +27,6 @@ export function parseRequestInput(value:unknown):SubmitRequestInput{
  if(c.note!==undefined){if(typeof c.note!=='string'||Buffer.byteLength(c.note,'utf8')>2000)fail('note');contact.note=c.note as string;}
  const reviewToken=text(data.reviewToken,'reviewToken',12000,/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
  const idempotencyKey=text(data.idempotencyKey,'idempotencyKey',36,uuid);
- const policyVersion=text(data.policyVersion,'policyVersion',64,/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
+ const policyVersion=isPolicyVersion(data.policyVersion)?data.policyVersion:fail('policyVersion');
  return {lines,contact,reviewToken,idempotencyKey,policyVersion};
 }

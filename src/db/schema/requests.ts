@@ -14,6 +14,7 @@ import {
 import { key, minor, createdAt, updatedAt } from './common';
 import { product, productVariant } from './catalog';
 import { user } from './auth';
+import {policyPublication} from './content';
 import {
   FULFILLMENT_MODES,
   REQUEST_STATUSES,
@@ -38,6 +39,8 @@ export const orderRequest = mysqlTable(
     currency: mysqlEnum('currency', ['INR']).default('INR').notNull(),
     merchandiseMinor: minor('merchandise_minor'),
     policyVersion: key('policy_version', 64).notNull(),
+    // NULL identifies pre-migration requests whose accepted body cannot be proven.
+    policySnapshotId: key('policy_snapshot_id').references(() => policyPublication.id),
     policyAcknowledgedAt: timestamp('policy_acknowledged_at', { fsp: 3 })
       .defaultNow()
       .notNull(),

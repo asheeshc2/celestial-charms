@@ -1,5 +1,6 @@
 import {ServiceError} from '../../lib/errors';
 import {CONTENT_SLUGS,POLICY_SLUGS,type ContentInput,type SettingsInput} from './types';
+import {isPolicyVersion} from './policy-version';
 const bad=(field:string):never=>{throw new ServiceError('VALIDATION','Check the submitted fields.',{[field]:'Invalid value.'});};
 export function parseSettings(input:SettingsInput):SettingsInput{
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['brandName','contactEmail'].includes(k)))bad('settings');
@@ -13,7 +14,7 @@ export function parseContent(input:ContentInput):ContentInput{
  if(typeof input.title!=='string'||!input.title.trim()||input.title.length>255)bad('title');
  if(typeof input.markdown!=='string'||Buffer.byteLength(input.markdown,'utf8')>50000||input.status==='PUBLISHED'&&!input.markdown.trim())bad('markdown');
  if(!['DRAFT','PUBLISHED','ARCHIVED'].includes(input.status))bad('status');
- if(input.policyVersion!==undefined&&(typeof input.policyVersion!=='string'||! /^[A-Za-z0-9._-]{1,64}$/.test(input.policyVersion)))bad('policyVersion');
+ if(input.policyVersion!==undefined&&!isPolicyVersion(input.policyVersion))bad('policyVersion');
  if(input.status==='PUBLISHED'&&POLICY_SLUGS.includes(input.slug as never)&&!input.policyVersion)bad('policyVersion');
  return {...input,title:input.title.trim()};
 }

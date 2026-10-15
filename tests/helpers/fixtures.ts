@@ -9,6 +9,7 @@ import {
   inventoryBalance,
   capacityBalance,
   contentPage,
+  policyPublication,
 } from '../../src/db/schema';
 import type {
   Role,
@@ -48,7 +49,9 @@ export async function seedActor(db: AppDb, roles: Role[]): Promise<Actor> {
 }
 export async function seedPolicy(db: AppDb, version: string): Promise<void> {
   await assertTestDb(db);
-  await db
+  await db.transaction(async(tx)=>{
+  await tx.insert(policyPublication).values({id:randomUUID(),slug:'privacy',version,title:'Synthetic test policy',body:'Synthetic test fixture. Not approved policy text.',provenance:'CAPTURED'});
+  await tx
     .insert(contentPage)
     .values({
       id: randomUUID(),
@@ -65,6 +68,7 @@ export async function seedPolicy(db: AppDb, version: string): Promise<void> {
         body: 'Synthetic test fixture. Not approved policy text.',
       },
     });
+  });
 }
 export async function seedCatalog(db: AppDb, options: CatalogFixture = {}) {
   await assertTestDb(db);

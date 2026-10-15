@@ -15,6 +15,22 @@ test('owner sees missing launch gates, updates contact, and manages published co
  await page.goto('/admin/content');await page.getByLabel('Page').selectOption('about');await page.getByLabel('Title').fill('Our story');await page.getByLabel('Content (Markdown)').fill('Hello **world**');await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('status')).toContainText('Saved');
  expect((await page.goto('/about'))?.status()).toBe(404);await page.goto('/admin/content');await page.getByLabel('Page').selectOption('about');await page.getByRole('button',{name:'Publish'}).click();await expect(page.getByRole('status')).toContainText('Saved');await page.goto('/about');await expect(page.getByRole('heading',{name:'Our story'})).toBeVisible();await expect(page.locator('strong',{hasText:'world'})).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);await page.screenshot({path:'.superpowers/sdd/2026-10-13-celestial-charms-initial-store/task10-about-390.png',fullPage:true});
 });
+test('existing content reload, selection and reset keep persisted body rather than blanking it',async({page})=>{
+ await login(page,'OWNER');await page.goto('/admin/content');await page.getByLabel('Title').fill('Persisted story');await page.getByLabel('Content (Markdown)').fill('Keep this **body**');await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('status')).toContainText('Saved');
+ await page.reload();await expect(page.getByLabel('Title')).toHaveValue('Persisted story');await expect(page.getByLabel('Content (Markdown)')).toHaveValue('Keep this **body**');
+ await page.getByLabel('Page').selectOption('faq');await expect(page.getByLabel('Content (Markdown)')).toHaveValue('');await page.getByLabel('Content (Markdown)').fill('Unsaved FAQ');
+ await page.getByLabel('Page').selectOption('about');await expect(page.getByLabel('Content (Markdown)')).toHaveValue('Keep this **body**');
+ await page.getByLabel('Content (Markdown)').fill('Unsaved edit');await page.getByRole('button',{name:'Reset changes'}).click();await expect(page.getByLabel('Content (Markdown)')).toHaveValue('Keep this **body**');
+ await page.getByRole('button',{name:'Save draft'}).click();await expect(page.getByRole('status')).toContainText('Saved');await page.reload();await expect(page.getByLabel('Content (Markdown)')).toHaveValue('Keep this **body**');
+});
+test('policy publication HTTP rejects producer-invalid versions and accepts exact 50k-byte escaped Markdown',async({page})=>{
+ await login(page,'OWNER');
+ const post=async(input:Record<string,unknown>)=>page.evaluate(async(body)=>{const response=await fetch('/api/admin/content',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:response.status,json:await response.json()};},input);
+ for(const version of ['-v1','_v1','.v1','a'.repeat(65)]){const result=await post({slug:'privacy',title:'Synthetic',markdown:'Text',status:'PUBLISHED',policyVersion:version,expectedVersion:null});expect(result.status).toBe(400);expect(result.json.error.code).toBe('VALIDATION');}
+ const markdown=String.fromCharCode(0).repeat(50000);expect(new TextEncoder().encode(markdown).length).toBe(50000);
+ const published=await post({slug:'privacy',title:'Synthetic',markdown,status:'PUBLISHED',policyVersion:'v1',expectedVersion:null});expect(published.status).toBe(200);
+ const row=(await db.select().from((await import('../../src/db/schema')).contentPage))[0];expect(row.body).toBe(markdown);
+});
 test('unconfigured policy blocks requests and SEO excludes private or draft routes',async({page})=>{
  const draft=await seedCatalog(db,{status:'DRAFT'});const published=await seedCatalog(db,{status:'PUBLISHED',priceMinor:null,mode:'SOURCED_ON_REQUEST'});
  await page.goto('/request');await expect(page.getByRole('alert')).toContainText('Requests are unavailable');expect(await page.locator('meta[name="robots"]').getAttribute('content')).toContain('noindex');

@@ -7,6 +7,8 @@ import {
   int,
   json,
   check,
+  unique,
+  timestamp,
 } from 'drizzle-orm/mysql-core';
 import { key, updatedAt } from './common';
 import { PUBLICATION_STATES } from '../../modules/shared/types';
@@ -28,6 +30,15 @@ export const contentPage = mysqlTable(
     ),
   ],
 );
+export const policyPublication = mysqlTable('policy_publication',{
+ id:key('id').primaryKey(),
+ slug:key('slug',128).notNull(),
+ version:key('version',64).notNull(),
+ title:varchar('title',{length:255}).notNull(),
+ body:text('body').notNull(),
+ provenance:mysqlEnum('provenance',['CAPTURED','LEGACY_CURRENT_UNVERIFIED']).notNull(),
+ publishedAt:timestamp('published_at',{fsp:3}).defaultNow().notNull(),
+},t=>[unique('policy_publication_slug_version_unique').on(t.slug,t.version)]);
 export const businessSetting = mysqlTable(
   'business_setting',
   {

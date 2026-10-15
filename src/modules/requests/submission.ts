@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {eq,inArray} from 'drizzle-orm';
+import {eq,and,inArray} from 'drizzle-orm';
 import type {AppDb} from '../../db/client';
-import {orderRequest,requestItem,requestEvent,contentPage,productVariant,product,inventoryBalance,capacityBalance} from '../../db/schema';
+import {orderRequest,requestItem,requestEvent,contentPage,policyPublication,productVariant,product,inventoryBalance,capacityBalance} from '../../db/schema';
 import {ServiceError} from '../../lib/errors';
 import {limitAction} from '../../lib/security/rate-limit';
 import {reviewCart,compareCartReviews} from '../cart/review';
@@ -42,9 +42,12 @@ export async function submitRequest(db:AppDb,visitorId:string,value:SubmitReques
     if(productIds.length)await tx.select({id:product.id}).from(product).where(inArray(product.id,productIds)).orderBy(product.id).for('share');
     await tx.select({variantId:inventoryBalance.variantId}).from(inventoryBalance).where(inArray(inventoryBalance.variantId,variantIds)).orderBy(inventoryBalance.variantId).for('share');
     await tx.select({variantId:capacityBalance.variantId}).from(capacityBalance).where(inArray(capacityBalance.variantId,variantIds)).orderBy(capacityBalance.variantId).for('share');
-    const [policy]=await tx.select({version:contentPage.version,status:contentPage.status,body:contentPage.body}).from(contentPage).where(eq(contentPage.slug,'privacy'));
+    const [policy]=await tx.select({version:contentPage.version,status:contentPage.status,title:contentPage.title,body:contentPage.body}).from(contentPage).where(eq(contentPage.slug,'privacy')).for('share');
     if(!policy||policy.status!=='PUBLISHED'||!policy.body.trim())throw new ServiceError('CONFIGURATION','Published privacy policy is missing');
     if(policy.version!==input.policyVersion)throw new ServiceError('CART_CHANGED','Policy changed');
+    const [publication]=await tx.select().from(policyPublication).where(and(eq(policyPublication.slug,'privacy'),eq(policyPublication.version,input.policyVersion))).limit(1);
+    if(!publication||publication.provenance!=='CAPTURED'||publication.title!==policy.title||publication.body!==policy.body)throw new ServiceError('CONFIGURATION','Published privacy policy lacks a verified snapshot');
+    await tx.update(orderRequest).set({policySnapshotId:publication.id}).where(eq(orderRequest.id,id));
     const current=await reviewCart(tx,input.lines);
     if(current.changes.length||current.lines.length!==snapshot.length||compareCartReviews(snapshot,current.lines).length)throw new ServiceError('CART_CHANGED','Review changed');
     const now=new Date();

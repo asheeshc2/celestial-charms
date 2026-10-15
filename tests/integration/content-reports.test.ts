@@ -3,7 +3,8 @@ import {eq} from 'drizzle-orm';
 import type {AppDb} from '../../src/db/client';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
 import {seedActor,seedCatalog,seedPolicy} from '../helpers/fixtures';
-import {contentPage,auditEvent,businessSetting} from '../../src/db/schema';
+import {contentPage,policyPublication,orderRequest,auditEvent,businessSetting} from '../../src/db/schema';
+import {randomUUID} from 'node:crypto';
 import {getPublicSettings,getSettings,saveSettings,saveContent} from '../../src/modules/content/service';
 import {getPublishedContent,listContent} from '../../src/modules/content/queries';
 import {getLaunchGates} from '../../src/modules/content/launch-gates';
@@ -47,6 +48,29 @@ it('published approved policy version is explicit and archives immediately block
  await saveContent(db,owner,{slug:'privacy',title:'Privacy',markdown:'Approved synthetic test policy',status:'ARCHIVED'},published.version);
  expect(await getPublishedContent(db,'privacy')).toBeNull();expect((await getLaunchGates(db)).missing).toContain('PRIVACY_POLICY');
  expect((await db.select().from(contentPage).where(eq(contentPage.slug,'privacy')))[0].status).toBe('ARCHIVED');
+});
+it('retains publications and rejects reuse after draft editing, including a historical request version',async()=>{
+ const owner=await seedActor(db,['OWNER']);
+ const v1=await saveContent(db,owner,{slug:'privacy',title:'Privacy v1',markdown:'Synthetic original policy',status:'PUBLISHED',policyVersion:'v1'},undefined);
+ const draft=await saveContent(db,owner,{slug:'privacy',title:'Privacy draft',markdown:'Synthetic revised policy',status:'DRAFT'},v1.version);
+ await expect(saveContent(db,owner,{slug:'privacy',title:'Privacy v2',markdown:'Synthetic revised policy',status:'PUBLISHED',policyVersion:'v1'},draft.version)).rejects.toMatchObject({code:'VALIDATION'});
+ const v2=await saveContent(db,owner,{slug:'privacy',title:'Privacy v2',markdown:'Synthetic revised policy',status:'PUBLISHED',policyVersion:'v2'},draft.version);
+ expect(v2.version).toBe('v2');
+ expect(await db.select({version:policyPublication.version,body:policyPublication.body}).from(policyPublication)).toEqual(expect.arrayContaining([{version:'v1',body:'Synthetic original policy'},{version:'v2',body:'Synthetic revised policy'}]));
+ const oldId=randomUUID();await db.insert(orderRequest).values({id:oldId,reference:`CC-${oldId}`,submissionKey:oldId,fingerprint:oldId,contactName:'Historical test',email:'history@example.invalid',phone:'9999999999',state:'KA',pinCode:'560001',policyVersion:'old-unknown'});
+ await expect(saveContent(db,owner,{slug:'privacy',title:'Privacy',markdown:'Synthetic other policy',status:'PUBLISHED',policyVersion:'old-unknown'},v2.version)).rejects.toMatchObject({code:'VALIDATION'});
+ expect((await db.select().from(orderRequest).where(eq(orderRequest.id,oldId)))[0].policySnapshotId).toBeNull();
+});
+it('legacy current policy is retained as unverified and historical requests remain unlinked, never recertified',async()=>{
+ const owner=await seedActor(db,['OWNER']);
+ await db.insert(contentPage).values({id:randomUUID(),slug:'privacy',title:'Legacy synthetic',body:'Legacy synthetic body',version:'legacy-v1',status:'PUBLISHED'});
+ const oldId=randomUUID();await db.insert(orderRequest).values({id:oldId,reference:`CC-${oldId}`,submissionKey:oldId,fingerprint:oldId,contactName:'Historical test',email:'history@example.invalid',phone:'9999999999',state:'KA',pinCode:'560001',policyVersion:'legacy-v1'});
+ await db.insert(policyPublication).values({id:randomUUID(),slug:'privacy',title:'Legacy synthetic',body:'Legacy synthetic body',version:'legacy-v1',provenance:'LEGACY_CURRENT_UNVERIFIED'});
+ expect((await getPublicSettings(db)).publishedPolicyVersions.privacy).toBeUndefined();
+ expect((await db.select().from(orderRequest).where(eq(orderRequest.id,oldId)))[0].policySnapshotId).toBeNull();
+ await expect(saveContent(db,owner,{slug:'privacy',title:'Revised',markdown:'Synthetic revised',status:'PUBLISHED',policyVersion:'legacy-v1'},'legacy-v1')).rejects.toMatchObject({code:'VALIDATION'});
+ const newVersion=await saveContent(db,owner,{slug:'privacy',title:'Revised',markdown:'Synthetic revised',status:'PUBLISHED',policyVersion:'legacy-v2'},'legacy-v1');
+ expect(newVersion.version).toBe('legacy-v2');expect((await db.select().from(orderRequest).where(eq(orderRequest.id,oldId)))[0].policySnapshotId).toBeNull();
 });
 it('empty dashboard is real zeros and role-scoped; audit is paged and redacted',async()=>{
  const owner=await seedActor(db,['OWNER']);const catalog=await seedActor(db,['CATALOG_MANAGER']);const requests=await seedActor(db,['REQUEST_MANAGER']);
