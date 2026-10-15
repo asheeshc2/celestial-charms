@@ -63,7 +63,7 @@ export async function saveProduct(db:AppDb,actor:Actor,input:ProductInput,expect
     if(stock && capacity)invalid('variants');
     if(stock && item.mode!=='READY_STOCK' || capacity && item.mode!=='MADE_TO_ORDER'){
      const oldBalance=stock??capacity;
-     const [review]=await tx.select().from(inventoryAdjustment).where(and(eq(inventoryAdjustment.variantId,old.id),eq(inventoryAdjustment.kind,stock?'STOCK':'CAPACITY'))).orderBy(desc(inventoryAdjustment.balanceVersion)).limit(1);
+     const [review]=await tx.select().from(inventoryAdjustment).where(and(eq(inventoryAdjustment.variantId,old.id),eq(inventoryAdjustment.kind,stock?'STOCK':'CAPACITY'),eq(inventoryAdjustment.balanceVersion,oldBalance.version))).orderBy(desc(inventoryAdjustment.createdAt),desc(inventoryAdjustment.id)).limit(1);
      if(oldBalance.quantity!==0 || !review || review.afterQuantity!==0 || review.balanceVersion!==oldBalance.version || !review.reason.trim())invalid('variants');
      if(stock)await tx.delete(inventoryBalance).where(eq(inventoryBalance.variantId,old.id));
      else await tx.delete(capacityBalance).where(eq(capacityBalance.variantId,old.id));

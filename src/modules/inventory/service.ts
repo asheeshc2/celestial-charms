@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, or } from 'drizzle-orm';
 import type { AppDb, AppTx } from '../../db/client';
 import { capacityBalance, inventoryAdjustment, inventoryBalance, product, productVariant, userRole } from '../../db/schema';
 import { appendAudit, withTransaction } from '../../db/transaction';
@@ -17,7 +17,7 @@ function validate(input: AdjustmentInput): void {
   parseId(input.variantId);
   if (input.kind !== 'STOCK' && input.kind !== 'CAPACITY') invalid('kind');
   if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0) invalid('expectedVersion');
-  if (!Number.isSafeInteger(input.delta) || input.delta === 0 && input.expectedVersion !== 0 || Math.abs(input.delta) > 1_000_000) invalid('delta');
+  if (!Number.isSafeInteger(input.delta) || Math.abs(input.delta) > 1_000_000) invalid('delta');
   if (typeof input.reason !== 'string' || !input.reason.trim() || Buffer.byteLength(input.reason, 'utf8') > 2000) invalid('reason');
 }
 
@@ -58,9 +58,14 @@ export async function adjustAvailability(db: AppDb, actor: Actor, input: Adjustm
         const { balance, table } = await lockBalance(tx, input.variantId, input.kind);
         if ((balance?.version ?? 0) !== input.expectedVersion) conflict();
         const beforeQuantity = balance?.quantity ?? 0;
+        if (input.delta === 0 && beforeQuantity !== 0) invalid('delta');
         const quantity = beforeQuantity + input.delta;
         if (!Number.isSafeInteger(quantity) || quantity < 0 || quantity > 1_000_000) invalid('delta');
-        const version = (balance?.version ?? 0) + 1;
+        // Versions are monotone per variant/kind across deleted balance rows. A new
+        // balance must never reuse an old epoch's adjustment version.
+        const [previous] = balance ? [] : await tx.select({ balanceVersion: inventoryAdjustment.balanceVersion }).from(inventoryAdjustment).where(and(eq(inventoryAdjustment.variantId, input.variantId), eq(inventoryAdjustment.kind, input.kind))).orderBy(desc(inventoryAdjustment.balanceVersion)).limit(1);
+        const version = (balance?.version ?? previous?.balanceVersion ?? 0) + 1;
+        if (!Number.isSafeInteger(version) || version > 2_147_483_647) conflict();
         if (balance) {
           const updated = await tx.update(table).set({ quantity, version }).where(eq(table.variantId, input.variantId));
           if (updated[0].affectedRows !== 1) conflict();
@@ -98,4 +103,21 @@ export async function getInventory(db: AppDb, actor: Actor, page = 1) {
     const kind = variant.mode === 'READY_STOCK' ? 'STOCK' : variant.mode === 'MADE_TO_ORDER' ? 'CAPACITY' : null;
     return { ...variant, kind, quantity: kind && balance ? balance.quantity : null, version: kind && balance ? balance.version : null, availability: getAvailability(variant, kind && balance ? { kind, quantity: balance.quantity } : null), history: adjustments.filter(row => row.variantId === variant.variantId) };
   });
+}
+
+// A cursor must belong to this variant; its database timestamp and ID form a
+// stable ordering boundary even when many adjustments share one timestamp.
+export async function getInventoryHistory(db: AppDb, actor: Actor, variantId: string, cursor: string | null = null) {
+  parseId(variantId);
+  if (cursor !== null) parseId(cursor);
+  assertPermission(actor, 'inventory.read');
+  const roles = await db.select({ role: userRole.roleName }).from(userRole).where(eq(userRole.userId, actor.id));
+  assertPermission({ id: actor.id, roles: roles.map(row => row.role) }, 'inventory.read');
+  const [variant] = await db.select({ id: productVariant.id }).from(productVariant).where(eq(productVariant.id, variantId));
+  if (!variant) throw new ServiceError('NOT_FOUND', 'Variant not found.');
+  const [boundary] = cursor === null ? [] : await db.select({ id: inventoryAdjustment.id, createdAt: inventoryAdjustment.createdAt }).from(inventoryAdjustment).where(and(eq(inventoryAdjustment.id, cursor), eq(inventoryAdjustment.variantId, variantId)));
+  if (cursor !== null && !boundary) invalid('cursor');
+  const filter = boundary ? and(eq(inventoryAdjustment.variantId, variantId), or(lt(inventoryAdjustment.createdAt, boundary.createdAt), and(eq(inventoryAdjustment.createdAt, boundary.createdAt), lt(inventoryAdjustment.id, boundary.id)))) : eq(inventoryAdjustment.variantId, variantId);
+  const entries = await db.select().from(inventoryAdjustment).where(filter).orderBy(desc(inventoryAdjustment.createdAt), desc(inventoryAdjustment.id)).limit(51);
+  return { entries: entries.slice(0, 50), nextCursor: entries.length > 50 ? entries[49].id : null };
 }
