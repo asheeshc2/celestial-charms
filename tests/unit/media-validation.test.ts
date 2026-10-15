@@ -14,6 +14,7 @@ describe('image decoding and normalization',()=>{
  });
  it('rejects SVG/script disguised as PNG, forged MIME and oversize input',async()=>{
   await expect(validateImage(Buffer.from('<svg><script/></svg>'),'../../escape.png','image/png')).rejects.toMatchObject({code:'VALIDATION'});
+  await expect(validateImage(Buffer.from('<svg><script/></svg>'),'synthetic.png','image/png')).rejects.toMatchObject({code:'VALIDATION'});
   const png=await sharp({create:{width:2,height:2,channels:3,background:'red'}}).png().toBuffer();
   await expect(validateImage(png,'image.png','image/jpeg')).rejects.toMatchObject({code:'VALIDATION'});
   await expect(validateImage(Buffer.alloc(10*1024*1024+1),'large.png','image/png')).rejects.toMatchObject({code:'VALIDATION'});

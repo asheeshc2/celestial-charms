@@ -19,7 +19,9 @@ export async function POST(request:Request){return privateResult(async()=>{
 });}
 export async function PATCH(request:Request){return privateResult(async()=>{
  const actor=await authorizeAdminRequest(request,'catalog.write');assertMutationOrigin(request);
- const data=await readPrivateJson(request,16*1024);
+ // 50 UUIDs + 50 alt texts of 500 UTF-16 units; JSON may escape each unit as six ASCII bytes.
+ // The worst-case payload is under 155 KiB including IDs/field names; keep a bounded 160 KiB envelope.
+ const data=await readPrivateJson(request,160*1024);
  if(!data||typeof data!=='object'||Array.isArray(data))throw new ServiceError('VALIDATION','Invalid attachment.');
  const value=data as Record<string,unknown>;
  await attachProductMedia(getAuthRuntime().db,actor,{productId:value.productId as string,assetIds:value.assetIds as string[],coverAssetId:value.coverAssetId as string|null,altTexts:value.altTexts as Record<string,string>|undefined},value.version as number);

@@ -22,6 +22,12 @@ it('shows honest media absence and permits second variant without inventory entr
  expect(screen.queryByLabelText(/stock quantity/i)).toBeNull();
 });
 
+it('preview labels image unavailability as public access until publication',()=>{
+ render(React.createElement(ProductEditor,{initial:{id:'00000000-0000-4000-8000-000000000001',name:'Draft charm',slug:'draft-charm',description:'',materials:'',care:'',status:'DRAFT',categoryIds:[],collectionIds:[],mediaIds:['00000000-0000-4000-8000-000000000002'],variants:[]},initialMedia:[{id:'00000000-0000-4000-8000-000000000002',altText:'Synthetic charm',url:'/media/synthetic.webp'}],version:2,categories:[],collections:[]}));
+ fireEvent.click(screen.getByRole('button',{name:'Preview'}));
+ expect(screen.getByRole('region',{name:'Product preview'}).textContent).toMatch(/public image preview.*until publication/i);
+});
+
 it('taxonomy editor shows accessible error summary on invalid slug',async()=>{render(React.createElement(TaxonomyEditor,{kind:'category',entries:[]}));fireEvent.click(screen.getByRole('button',{name:'Save category'}));expect(await screen.findByRole('alert')).toBeTruthy();expect(screen.getByLabelText('Name')).toBeTruthy();});
 
 it('successful save with failed detail reload reports saved without asking to retry mutation',async()=>{const fetchMock=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({data:{id:'00000000-0000-4000-8000-000000000001',version:1}})}).mockRejectedValueOnce(new Error('offline'));vi.stubGlobal('fetch',fetchMock);render(React.createElement(ProductEditor,{categories:[],collections:[]}));fireEvent.change(screen.getByLabelText('Product name'),{target:{value:'Synthetic candle'}});fireEvent.change(screen.getByLabelText('Slug'),{target:{value:'synthetic-candle'}});fireEvent.change(screen.getByLabelText('SKU 1'),{target:{value:'SYN-1'}});fireEvent.change(screen.getByLabelText('Price in paise 1'),{target:{value:'100'}});fireEvent.click(screen.getByRole('button',{name:'Save draft'}));expect((await screen.findByRole('status')).textContent).toContain('Saved. Reload before editing again.');expect(screen.queryByText(/Connection failed/)).toBeNull();});

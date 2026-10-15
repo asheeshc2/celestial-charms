@@ -105,6 +105,29 @@ it('product detail edit preserves authored image alt text and cover order',async
  expect((await db.select().from(productMedia).where(eq(productMedia.productId,saved.id)).orderBy(productMedia.position)).map(v=>v.altText)).toEqual(['Crescent charm closeup','Ring side view']);
 });
 
+it('accepts the full 50-image, 500-character alt attachment through the bounded PATCH route',async()=>{
+ const origin='http://127.0.0.1:3100',staff=await seedStaff(db,['CATALOG_MANAGER']);
+ const auth=createAuth(db,{baseURL:origin,secret:process.env.AUTH_SECRET!});
+ const login=await auth.handler(new Request(origin+'/api/auth/sign-in/email',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({email:staff.email,password:staff.password})}));
+ expect(login.status).toBe(200);
+ const cookie=login.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+ const productId=randomUUID(),assetIds=Array.from({length:50},()=>randomUUID());
+ await db.insert(product).values({id:productId,name:'Boundary',slug:'boundary',fulfillmentMode:'READY_STOCK'});
+ await db.insert(mediaAsset).values(assetIds.map(id=>({id,state:'PROCESSED' as const,processedKey:`${randomUUID()}.webp`,mimeType:'image/webp',byteSize:10,width:1,height:1})));
+ // U+0001 is six bytes when JSON-escaped; the first letter keeps each alt non-blank.
+ const alt='A'+'\u0001'.repeat(499);
+ const body=JSON.stringify({productId,version:1,assetIds,coverAssetId:assetIds[0],altTexts:Object.fromEntries(assetIds.map(id=>[id,alt]))});
+ expect(Buffer.byteLength(body)).toBeGreaterThan(16*1024);
+ const response=await mediaPATCH(new Request(origin+'/api/admin/media',{method:'PATCH',headers:{origin,cookie,'content-type':'application/json'},body}));
+ expect(response.status).toBe(200);
+ expect((await db.select().from(productMedia).where(eq(productMedia.productId,productId)))).toHaveLength(50);
+ const tooLarge=JSON.stringify({productId,version:2,assetIds,coverAssetId:assetIds[0],altTexts:Object.fromEntries(assetIds.map(id=>[id,alt])),padding:'x'.repeat(160*1024)});
+ expect(Buffer.byteLength(tooLarge)).toBeGreaterThan(160*1024);
+ const rejected=await mediaPATCH(new Request(origin+'/api/admin/media',{method:'PATCH',headers:{origin,cookie,'content-type':'application/json'},body:tooLarge}));
+ expect(rejected.status).toBe(400);
+ expect((await db.select().from(product).where(eq(product.id,productId)))[0].version).toBe(2);
+},60000);
+
 it('cleans stale staged rows without deleting attached or historical processed assets',async()=>{
  const asset=await upload();const stagedId=randomUUID();await db.insert(mediaAsset).values({id:stagedId,stagingKey:randomUUID()});
  await db.update(mediaAsset).set({createdAt:new Date('2020-01-01')}).where(eq(mediaAsset.id,stagedId));
