@@ -1,10 +1,10 @@
 import {and,eq,inArray} from 'drizzle-orm';
 import type {AppDb} from '../../db/client';
 import {product,productVariant,inventoryBalance,capacityBalance} from '../../db/schema';
-import type {CartLine,CartReview,CartChange,ReviewedLine} from './types';
+import type {CartLine,CartReview,CartChange,ReviewedLine,ReviewSnapshotLine} from './types';
 import {normalizeCart} from './validation';
 const change=(variantId:string,kind:CartChange['kind'],message:string):CartChange=>({variantId,kind,message});
-export function compareCartReviews(before:ReviewedLine[],after:ReviewedLine[]):CartChange[]{
+export function compareCartReviews(before:ReviewSnapshotLine[],after:ReviewedLine[]):CartChange[]{
  const existing=new Map(after.map(line=>[line.variantId,line]));const changes:CartChange[]=[];
  for(const previous of before){const current=existing.get(previous.variantId);
   if(!current){changes.push(change(previous.variantId,'UNAVAILABLE','This option is no longer available.'));continue;}
@@ -21,7 +21,7 @@ export async function reviewCart(db:AppDb,lines:CartLine[]):Promise<CartReview>{
  const byId=new Map(rows.map(row=>[row.variantId,row]));const reviewed:ReviewedLine[]=[];const changes:CartChange[]=[];let subtotal:number|null=0;let priceIndicative=false;
  for(const item of requested){const row=byId.get(item.variantId);if(!row){changes.push(change(item.variantId,'UNAVAILABLE','This option is no longer available.'));subtotal=null;continue;}
   const available=row.mode==='SOURCED_ON_REQUEST'||row.mode==='READY_STOCK'&&row.stock!==null&&row.stock>=item.quantity||row.mode==='MADE_TO_ORDER'&&row.capacity!==null&&row.capacity>=item.quantity&&Boolean(row.leadTime?.trim()||row.productLeadTime?.trim());
-  if(!available)changes.push(change(item.variantId,'UNAVAILABLE','Requested quantity is currently unavailable.'));
+  if(!available){changes.push(change(item.variantId,'UNAVAILABLE','Requested quantity is currently unavailable.'));subtotal=null;}
   const {variantId,productId,sku,productName,variantName,priceMinor,mode,variantVersion,productVersion}=row;
   reviewed.push({variantId,productId,sku,productName,variantName,quantity:item.quantity,priceMinor,mode,variantVersion,productVersion});
   if(priceMinor===null)subtotal=null;else if(subtotal!==null)subtotal+=priceMinor*item.quantity;
