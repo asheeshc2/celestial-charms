@@ -25,6 +25,6 @@ export async function getCustomerRequest(db:AppDb,customerId:string,id:string){
  if(!uuid.test(id))return null;
  const [row]=await db.select({id:orderRequest.id,reference:orderRequest.reference,status:orderRequest.status,createdAt:orderRequest.createdAt,contactName:orderRequest.contactName,email:orderRequest.email,phone:orderRequest.phone,state:orderRequest.state,pinCode:orderRequest.pinCode,note:orderRequest.note,policyVersion:orderRequest.policyVersion}).from(orderRequest).where(and(eq(orderRequest.id,id),eq(orderRequest.customerId,customerId))).limit(1);
  if(!row)return null;
- const items=await db.select({productName:requestItem.productName,variantName:requestItem.variantName,sku:requestItem.sku,quantity:requestItem.quantity,unitPriceMinor:requestItem.unitPriceMinor,fulfillmentMode:requestItem.fulfillmentMode,leadTime:requestItem.leadTime}).from(requestItem).where(eq(requestItem.requestId,id));
+ const items=await db.select({productName:requestItem.productName,variantName:requestItem.variantName,sku:requestItem.sku,quantity:requestItem.quantity,unitPriceMinor:requestItem.unitPriceMinor,fulfillmentMode:requestItem.fulfillmentMode,leadTime:requestItem.leadTime}).from(requestItem).where(eq(requestItem.requestId,id)).orderBy(desc(requestItem.id));
  return {id:row.id,reference:row.reference,status:row.status,createdAt:row.createdAt,policyVersion:row.policyVersion,contact:{name:row.contactName,email:row.email,phone:row.phone,stateCode:row.state,pinCode:row.pinCode,note:row.note},items};
 }

@@ -5,7 +5,7 @@ import type {AppDb} from '../../src/db/client';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
 import {seedCatalog,seedPolicy} from '../helpers/fixtures';
 import {seedStaff} from '../helpers/auth';
-import {customerUser,customerProfile,orderRequest,requestEvent,requestQuote} from '../../src/db/schema';
+import {customerUser,customerProfile,orderRequest,requestEvent,requestQuote,requestItem} from '../../src/db/schema';
 import {reviewCart} from '../../src/modules/cart/review';
 import {signCartReview} from '../../src/modules/cart/review-token';
 import {signVisitorCookie} from '../../src/modules/cart/visitor-cookie';
@@ -32,6 +32,12 @@ async function setup(){const item=await seedCatalog(db,{status:'PUBLISHED',quant
 it('profile validates and a later profile edit does not change the submitted contact snapshot',async()=>{const a=await person();await expect(saveCustomerProfile(db,a.id,{name:'A',phone:'invalid',stateCode:'KA',pinCode:'560001'})).rejects.toMatchObject({code:'VALIDATION'});await saveCustomerProfile(db,a.id,{name:'First Name',phone:'+919876543210',stateCode:'KA',pinCode:'560001'});expect(await getCustomerProfile(db,a.id)).toMatchObject({name:'First Name',email:a.email});const {visitor,input}=await setup();await submitRequest(db,visitor,input,{customer:a});await saveCustomerProfile(db,a.id,{name:'Second Name',phone:'+919876543211',stateCode:'DL',pinCode:'110001'});expect((await db.select().from(orderRequest))[0]).toMatchObject({customerId:a.id,contactName:'Snapshot Name',phone:'+919876543210',state:'KA'});});
 it('guest history remains unowned and neither matching email nor reference claims it',async()=>{const a=await person();const {visitor,input}=await setup();const receipt=await submitRequest(db,visitor,input);expect((await db.select().from(orderRequest))[0].customerId).toBeNull();expect((await listCustomerRequests(db,a.id)).requests).toEqual([]);expect(await getCustomerRequest(db,a.id,(await db.select().from(orderRequest))[0].id)).toBeNull();expect(receipt.reference).toBeTruthy();});
 it('owned details exclude staff notes, quote and internal amounts; A cannot read B',async()=>{const a=await person('a@example.invalid'),b=await person('b@example.invalid');const {visitor,input}=await setup();await submitRequest(db,visitor,{...input,contact:{...input.contact,email:b.email}},{customer:b});const [row]=await db.select().from(orderRequest);await db.update(orderRequest).set({status:'QUOTED'}).where(eq(orderRequest.id,row.id));await db.insert(requestEvent).values({id:randomUUID(),requestId:row.id,fromStatus:'AWAITING_REVIEW',toStatus:'QUOTED',requestVersion:2,notes:'internal-staff-note'});await db.insert(requestQuote).values({id:randomUUID(),requestId:row.id,version:1,merchandiseMinor:12345,notes:'internal-quote'});expect((await listCustomerRequests(db,a.id)).requests).toEqual([]);expect(await getCustomerRequest(db,a.id,row.id)).toBeNull();const detail=await getCustomerRequest(db,b.id,row.id);expect(detail).toMatchObject({id:row.id,reference:row.reference,status:'QUOTED',contact:{name:'Snapshot Name'}});expect(JSON.stringify(detail)).not.toMatch(/internal-staff-note|internal-quote|merchandiseMinor|totalMinor|fingerprint|submissionKey/);});
+it('request detail items use a stable ID order independent of insertion order',async()=>{
+ const a=await person();const {visitor,input}=await setup();await submitRequest(db,visitor,input,{customer:a});
+ const [row]=await db.select().from(orderRequest);const [first]=await db.select().from(requestItem);
+ await db.insert(requestItem).values({...first,id:'ffffffff-ffff-4fff-8fff-ffffffffffff',sku:'SECOND-LINE'});
+ expect((await getCustomerRequest(db,a.id,row.id))?.items.map(item=>item.sku)).toEqual(['SECOND-LINE',first.sku]);
+});
 it('existing B ID satisfies FK but A cannot attach B ID through HTTP or replay after account switch',async()=>{const a=await person('a@example.invalid'),b=await person('b@example.invalid');const {visitor,input}=await setup();const attempt=await POST(new Request(`${origin}/api/requests`,{method:'POST',headers:{origin,'content-type':'application/json',cookie:`cc_visitor=${signVisitorCookie(visitor)}`},body:JSON.stringify({...input,customerId:b.id})}));expect(attempt.status).toBe(400);expect(await db.select().from(orderRequest)).toHaveLength(0);const receipt=await submitRequest(db,visitor,{...input,contact:{...input.contact,email:a.email}},{customer:a});await expect(submitRequest(db,visitor,{...input,contact:{...input.contact,email:a.email}},{customer:b})).rejects.toMatchObject({code:'CONFLICT'});await expect(submitRequest(db,visitor,{...input,contact:{...input.contact,email:a.email}})).rejects.toMatchObject({code:'CONFLICT'});expect((await db.select().from(orderRequest))[0].customerId).toBe(a.id);expect(receipt.reference).toBeTruthy();});
 it('history uses stable bounded keyset even when a newer request arrives between pages and rejects invalid cursors',async()=>{const a=await person();const {input}=await setup();for(let i=0;i<22;i++){const v=randomUUID();await submitRequest(db,v,{...input,reviewToken:signCartReview(await reviewCart(db,input.lines),v,Date.now()),idempotencyKey:randomUUID()},{customer:a});}
  const first=await listCustomerRequests(db,a.id);expect(first.requests.length).toBe(20);expect(first.nextCursor).toBeTruthy();const v=randomUUID();await submitRequest(db,v,{...input,reviewToken:signCartReview(await reviewCart(db,input.lines),v,Date.now()),idempotencyKey:randomUUID()},{customer:a});const second=await listCustomerRequests(db,a.id,first.nextCursor!);expect(second.requests).toHaveLength(2);expect(new Set([...first.requests,...second.requests].map(r=>r.id)).size).toBe(22);expect(second.requests.some(r=>first.requests.some(f=>f.id===r.id))).toBe(false);await expect(listCustomerRequests(db,a.id,'invalid')).rejects.toMatchObject({code:'VALIDATION'});const forged=Buffer.from(JSON.stringify({customerId:a.id,createdAt:new Date().toISOString(),id:randomUUID()})).toString('base64url');await expect(listCustomerRequests(db,a.id,forged)).rejects.toMatchObject({code:'VALIDATION'});});
@@ -58,4 +64,50 @@ it('real verified session owns requests; B ID injection, other account, revocati
   await db.delete(customerSession).where(eq(customerSession.userId,a.id));expect((await profileGet(new Request(`${origin}/api/account/profile`,{headers:{cookie:cookieA}}))).status).toBe(401);expect((await send(cookieA,input)).status).toBe(401);
   await db.update(customerUser).set({emailVerified:false}).where(eq(customerUser.id,b.id));expect((await historyGet(new Request(`${origin}/api/account/requests`,{headers:{cookie:cookieB}}))).status).toBe(401);
  }finally{delete process.env.SMTP_CONFIG_KEY;delete process.env.CUSTOMER_AUTH_RELEASE_ENABLED;delete process.env.CUSTOMER_PRIVACY_APPROVED;delete process.env.CUSTOMER_ABUSE_CONTROLS_APPROVED;}
+},60000);
+
+it('two real same-owner writers wait on a held row lock and keyset pages do not duplicate or omit boundary rows',async()=>{
+ const a=await person();const {input}=await setup();
+ for(let i=0;i<21;i++){const visitor=randomUUID();await submitRequest(db,visitor,{...input,reviewToken:signCartReview(await reviewCart(db,input.lines),visitor,Date.now()),idempotencyKey:randomUUID()},{customer:a});}
+ const before=await listCustomerRequests(db,a.id);expect(before.requests).toHaveLength(20);expect(before.nextCursor).toBeTruthy();
+ let release!:()=>void;const hold=new Promise<void>(resolve=>{release=resolve;});let locked!:()=>void;const hasLock=new Promise<void>(resolve=>{locked=resolve;});
+ const blocker=db.transaction(async tx=>{await tx.select({id:customerUser.id}).from(customerUser).where(eq(customerUser.id,a.id)).for('update');locked();await hold;});
+ await hasLock;
+ const reviewed=await reviewCart(db,input.lines);
+ const writers=[0,1].map(()=>{const visitor=randomUUID();return submitRequest(db,visitor,{...input,reviewToken:signCartReview(reviewed,visitor,Date.now()),idempotencyKey:randomUUID()},{customer:a});});
+ const outcomes=Promise.allSettled(writers);
+ let boundaryIds:string[]=[];
+ // Real lock waits, not a timer or a mock: both submissions have reached MySQL while the gate owns the customer row.
+ try{
+  await expect.poll(async()=>{const [rows]=await db.$client.query<import('mysql2').RowDataPacket[]>('SHOW FULL PROCESSLIST');return rows.filter(row=>/customer_user/i.test(String(row.Info))&&/FOR UPDATE/i.test(String(row.Info))).length;},{timeout:15000}).toBeGreaterThanOrEqual(2);
+  const boundary=await listCustomerRequests(db,a.id,before.nextCursor!);expect(boundary.requests).toHaveLength(1);expect(boundary.requests[0].id).not.toBe(before.requests[0].id);boundaryIds=boundary.requests.map(row=>row.id);
+ }finally{release();await blocker;await outcomes;}
+ const settled=await outcomes;expect(settled.every(result=>result.status==='fulfilled'),JSON.stringify(settled)).toBe(true);
+ const receipts=settled.map(result=>{if(result.status==='rejected')throw result.reason;return result.value;});expect(new Set(receipts.map(r=>r.reference)).size).toBe(2);
+ const boundaryAfterCommit=await listCustomerRequests(db,a.id,before.nextCursor!);
+ expect(boundaryAfterCommit.requests.map(row=>row.id)).toEqual(boundaryIds);
+ const after=await listCustomerRequests(db,a.id);const older=await listCustomerRequests(db,a.id,after.nextCursor!);const ids=[...after.requests,...older.requests].map(r=>r.id);
+ expect(ids).toHaveLength(23);expect(new Set(ids).size).toBe(23);
+ expect(older.nextCursor).toBeNull();expect(before.requests.every(r=>ids.includes(r.id))).toBe(true);
+ const committed=await db.select().from(orderRequest).where(eq(orderRequest.customerId,a.id));expect(committed).toHaveLength(23);
+ const wrote=committed.filter(row=>receipts.some(receipt=>receipt.reference===row.reference));expect(wrote).toHaveLength(2);
+ expect(wrote[0].createdAt.getTime()).not.toBe(wrote[1].createdAt.getTime());
+},60000);
+
+it.each(['guest','other customer'] as const)('concurrent same-key replay against %s never duplicates, crosses owner or leaks loser reference',async(context)=>{
+ const a=await person(),b=await person('other@example.invalid');const {visitor,input}=await setup();
+ const contender=context==='guest'?undefined:{customer:b};
+ const secondInput=context==='guest'?input:{...input,contact:{...input.contact,email:b.email}};
+ const results=await Promise.allSettled([submitRequest(db,visitor,input,{customer:a}),submitRequest(db,visitor,secondInput,contender)]);
+ expect(results.filter(result=>result.status==='fulfilled')).toHaveLength(1);
+ const winner=results.find(result=>result.status==='fulfilled');const loser=results.find(result=>result.status==='rejected');
+ if(winner?.status!=='fulfilled'||loser?.status!=='rejected')throw Error('Expected one winner');
+ expect(loser.reason).toMatchObject({code:'CONFLICT'});
+ expect(JSON.stringify(loser.reason)).not.toContain(winner.value.reference);
+ const rows=await db.select().from(orderRequest);expect(rows).toHaveLength(1);expect(rows[0].reference).toBe(winner.value.reference);
+ expect(rows[0].customerId).toBe(results[0].status==='fulfilled'?a.id:context==='guest'?null:b.id);
+ const replay=results[0].status==='fulfilled'?await submitRequest(db,visitor,input,{customer:a}):await submitRequest(db,visitor,secondInput,contender);
+ expect(replay.reference).toBe(winner.value.reference);expect(await db.select().from(orderRequest)).toHaveLength(1);
+ expect((await listCustomerRequests(db,a.id)).requests.map(r=>r.reference)).toEqual(rows[0].customerId===a.id?[winner.value.reference]:[]);
+ expect((await listCustomerRequests(db,b.id)).requests.map(r=>r.reference)).toEqual(rows[0].customerId===b.id?[winner.value.reference]:[]);
 },60000);
