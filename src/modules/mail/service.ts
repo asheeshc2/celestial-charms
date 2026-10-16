@@ -13,9 +13,9 @@ const ID='primary';
 export type MailSettingsPublic = {version:number;host:string;port:465|587;tlsMode:'implicit'|'starttls';username:string;senderAddress:string;senderName:string;hasPassword:boolean;deliveryConfirmedAt:string|null;keyAvailable:boolean};
 export type MailSender = (config:DeliveryConfig,to:string,subject:string,text:string)=>Promise<void>;
 const conflict=():never=>{throw new ServiceError('CONFLICT','SMTP settings changed.');};
-async function ownerOnly(db:AppDb|AppTx,actor:Actor,lock=false):Promise<{email:string;emailVerified:boolean}> {
+async function ownerOnly(db:AppDb|AppTx,actor:Actor,lock=false):Promise<{email:string}> {
  if (!actor.roles.includes('OWNER')) throw new ServiceError('FORBIDDEN','Owner access required.');
- const query=db.select({email:user.email,emailVerified:user.emailVerified}).from(user).innerJoin(userRole,and(eq(userRole.userId,user.id),eq(userRole.roleName,'OWNER'))).where(eq(user.id,actor.id)).limit(1);
+ const query=db.select({email:user.email}).from(user).innerJoin(userRole,and(eq(userRole.userId,user.id),eq(userRole.roleName,'OWNER'))).where(eq(user.id,actor.id)).limit(1);
  const [person]=await (lock?query.for('update'):query);
  if (!person) throw new ServiceError('FORBIDDEN','Owner access required.');
  return person;
@@ -54,8 +54,7 @@ function ready(row:typeof smtpConfig.$inferSelect|undefined):DeliveryConfig {
 }
 function digest(value:string){return createHash('sha256').update(value).digest('hex');}
 export async function sendOwnerTest(db:AppDb,actor:Actor,deliver:MailSender=deliverSmtp):Promise<void> {
- const {email,emailVerified}=await ownerOnly(db,actor);
- if(!emailVerified)throw new ServiceError('CONFIGURATION','Owner mailbox is not verified.');
+ const {email}=await ownerOnly(db,actor);
  const [row]=await db.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);
  const config=ready(row);
  const rate=await persistentAuthLimiter(db).consume(`smtp:test:${actor.id}`,{window:60,max:1});
@@ -70,10 +69,9 @@ export async function confirmOwnerTest(db:AppDb,actor:Actor,challenge:string):Pr
  if(!rate.allowed)throw new ServiceError('RATE_LIMITED','Try again later.');
  if(typeof challenge!=='string'|| !/^[A-F0-9]{12}$/.test(challenge))throw new ServiceError('VALIDATION','Invalid challenge.');
  await db.transaction(async tx=>{
-  // Lock the owner row as well as the config so the verified recipient cannot
-  // change between checking mailbox ownership and recording proof.
+  // Lock the owner row so the receipt's recipient cannot change between
+  // matching the challenge and verifying that exact mailbox.
   const recipient=await ownerOnly(tx,actor,true);
-  if(!recipient.emailVerified)throw new ServiceError('CONFIGURATION','Owner mailbox is not verified.');
   const [row]=await tx.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).for('update');
   if(!row)throw new ServiceError('VALIDATION','Invalid challenge.');
   const [pending]=await tx.select().from(smtpTestChallenge).where(and(eq(smtpTestChallenge.configId,ID),eq(smtpTestChallenge.actorId,actor.id),isNull(smtpTestChallenge.consumedAt))).orderBy(desc(smtpTestChallenge.createdAt)).limit(1).for('update');
@@ -82,6 +80,7 @@ export async function confirmOwnerTest(db:AppDb,actor:Actor,challenge:string):Pr
   ready(row);
   const now=new Date();
   await tx.update(smtpTestChallenge).set({consumedAt:now}).where(eq(smtpTestChallenge.id,pending.id));
+  await tx.update(user).set({emailVerified:true}).where(and(eq(user.id,actor.id),eq(user.email,recipient.email)));
   await tx.update(smtpConfig).set({deliveryConfirmedAt:now}).where(eq(smtpConfig.id,ID));
   await appendAudit(tx,{actorId:actor.id,action:'SMTP_TEST_CONFIRMED',entityType:'smtp_config',entityId:ID,metadata:{reasonCode:'SETTINGS_CHANGE',version:row.version}});
  });
@@ -92,8 +91,8 @@ export async function sendAccountMail(db:AppDb,input:{kind:'verify'|'reset';to:s
  if(!input||!['verify','reset'].includes(input.kind)||typeof input.to!=='string'||typeof input.url!=='string'||!process.env.APP_URL)throw new ServiceError('VALIDATION','Invalid mail request.');
  let url:URL,origin:URL;try{url=new URL(input.url);origin=new URL(process.env.APP_URL);}catch{throw new ServiceError('VALIDATION','Invalid mail request.');}
  if(url.origin!==origin.origin||url.username||url.password||url.hash||!['https:','http:'].includes(url.protocol))throw new ServiceError('VALIDATION','Invalid mail request.');
- const [customer]=await db.select({id:customerUser.id,emailVerified:customerUser.emailVerified}).from(customerUser).where(eq(customerUser.email,input.to)).limit(1);
- if(!customer||(input.kind==='reset'&&!customer.emailVerified))throw new ServiceError('CONFIGURATION','Customer mail is unavailable.');
+ const [customer]=await db.select({id:customerUser.id,emailVerified:customerUser.emailVerified,active:customerUser.active}).from(customerUser).where(eq(customerUser.email,input.to)).limit(1);
+ if(!customer||!customer.active||(input.kind==='reset'&&!customer.emailVerified))throw new ServiceError('CONFIGURATION','Customer mail is unavailable.');
  const [row]=await db.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);
  if(!row?.deliveryConfirmedAt)throw new ServiceError('CONFIGURATION','Customer mail is unavailable.');
  await deliverSmtp(ready(row),input.to,input.kind==='verify'?'Verify your Celestial Charms email':'Reset your Celestial Charms password',`Open this link to ${input.kind==='verify'?'verify your email':'reset your password'}: ${url.href}`);

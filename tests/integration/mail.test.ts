@@ -1,18 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import type { AppDb } from '../../src/db/client';
-import { auditEvent, role, smtpConfig, smtpTestChallenge, user, userRole } from '../../src/db/schema';
+import { auditEvent, customerUser, role, smtpConfig, smtpTestChallenge, user, userRole } from '../../src/db/schema';
 import { readMailSettings, saveMailSettings, sendOwnerTest, confirmOwnerTest, sendAccountMail } from '../../src/modules/mail/service';
+import { bootstrapOwner } from '../../src/modules/auth/provisioning';
 import { getTestDb, resetTestDatabase } from '../helpers/db';
 import type { Actor } from '../../src/modules/shared/types';
+const capturedAccountMail=vi.hoisted(() => [] as {to:string;subject:string;text:string}[]);
+vi.mock('../../src/modules/mail/transport', () => ({deliverSmtp:async (_config:unknown,to:string,subject:string,text:string) => {capturedAccountMail.push({to,subject,text});}}));
 let db: AppDb, owner: Actor;
 const input = { host: 'smtp.example.com', port: 587, tlsMode: 'starttls', username: 'mailer', senderAddress: 'mail@example.com', senderName: 'Celestial Charms', password: 'fake-app-password', removePassword: false };
 const messages: { to: string; text: string }[] = [];
 const fakeDeliver = async (_config: unknown, to: string, _subject: string, text: string) => { messages.push({ to, text }); };
-beforeAll(async () => { db = await getTestDb(); });
-beforeEach(async () => { await resetTestDatabase(db); process.env.SMTP_CONFIG_KEY = Buffer.alloc(32, 3).toString('base64'); owner = { id: randomUUID(), roles: ['OWNER'] }; await db.insert(user).values({ id: owner.id, name: 'Operator', email: 'owner@example.invalid', emailVerified: true }); await db.insert(role).values([{name:'OWNER'}, {name:'CATALOG_MANAGER'}]); await db.insert(userRole).values({userId:owner.id,roleName:'OWNER'}); messages.length = 0; });
-afterEach(() => { delete process.env.SMTP_CONFIG_KEY; });
+beforeAll(async () => { process.env.APP_URL='http://127.0.0.1:3100'; db = await getTestDb(); });
+beforeEach(async () => { await resetTestDatabase(db); process.env.SMTP_CONFIG_KEY = Buffer.alloc(32, 3).toString('base64'); owner = { id: randomUUID(), roles: ['OWNER'] }; await db.insert(user).values({ id: owner.id, name: 'Operator', email: 'owner@example.invalid', emailVerified: false }); await db.insert(role).values([{name:'OWNER'}, {name:'CATALOG_MANAGER'}]); await db.insert(userRole).values({userId:owner.id,roleName:'OWNER'}); messages.length = 0; capturedAccountMail.length=0; });
+afterEach(() => { delete process.env.SMTP_CONFIG_KEY; delete process.env.CUSTOMER_AUTH_RELEASE_ENABLED; delete process.env.CUSTOMER_PRIVACY_APPROVED; });
 afterAll(async () => { if (db) { await resetTestDatabase(db); await db.$client.end(); } });
 it('denies non-owner and revoked roles on direct service calls', async () => {
  const other: Actor = { id: owner.id, roles: ['CATALOG_MANAGER'] };
@@ -37,16 +40,23 @@ it('encrypts write-only password, retains blank on edit, invalidates proof on ch
  const events = await db.select().from(auditEvent);
  expect(events).toHaveLength(4);
  expect(JSON.stringify(events)).not.toContain(input.password);
- expect(events[0].metadata?.changedFields).toContain('smtpPassword');
+ expect(events.some(event=>Array.isArray(event.metadata?.changedFields)&&event.metadata.changedFields.includes('smtpPassword'))).toBe(true);
 });
-it('only permits verified owner mailbox, confirms received challenge once, rejects replay and config edits', async () => {
+it('normally bootstrapped unverified OWNER gains mailbox verification only by confirming the test receipt once', async () => {
+ await resetTestDatabase(db);
+ const provisioned=await bootstrapOwner(db,{email:'owner@example.invalid',password:'a-long-local-test-password'});
+ owner={id:provisioned.userId,roles:['OWNER']};
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
  await saveMailSettings(db,owner,input,0);
  await sendOwnerTest(db,owner,fakeDeliver);
  expect(messages).toHaveLength(1);
  expect(messages[0].to).toBe('owner@example.invalid');
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
+ expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
  const challenge = messages[0].text.match(/[A-F0-9]{12}/)?.[0];
  expect(challenge).toBeTruthy();
  await confirmOwnerTest(db,owner,challenge!);
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(true);
  expect((await readMailSettings(db,owner)).deliveryConfirmedAt).not.toBeNull();
  await expect(confirmOwnerTest(db,owner,challenge!)).rejects.toMatchObject({code:'VALIDATION'});
  await expect(sendOwnerTest(db,owner,fakeDeliver)).rejects.toMatchObject({code:'RATE_LIMITED'});
@@ -66,7 +76,25 @@ it('expires one-time proof and binds the receipt to the owner mailbox that recei
  const code=messages[0].text.match(/[A-F0-9]{12}/)![0];
  await db.update(smtpTestChallenge).set({expiresAt:new Date(Date.now()-1000)});
  await expect(confirmOwnerTest(db,owner,code)).rejects.toMatchObject({code:'VALIDATION'});
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
+ expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
  await db.update(smtpTestChallenge).set({expiresAt:new Date(Date.now()+60_000)});
  await db.update(user).set({email:'new-owner@example.invalid'}).where(eq(user.id,owner.id));
  await expect(confirmOwnerTest(db,owner,code)).rejects.toMatchObject({code:'VALIDATION'});
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
+ expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
+});
+it.each([{kind:'verify',verified:false},{kind:'reset',verified:true}] as const)('disabled customer cannot receive $kind mail through direct service call', async ({kind,verified}) => {
+ process.env.CUSTOMER_AUTH_RELEASE_ENABLED='true';
+ process.env.CUSTOMER_PRIVACY_APPROVED='true';
+ await saveMailSettings(db,owner,input,0);
+ await db.update(smtpConfig).set({deliveryConfirmedAt:new Date()});
+ const customerId=randomUUID();
+ await db.insert(customerUser).values({id:customerId,name:'Disabled customer',email:'disabled@example.invalid',emailVerified:verified,active:false});
+ await expect(sendAccountMail(db,{kind,to:'disabled@example.invalid',url:'http://127.0.0.1:3100/account/verify?token=test'})).rejects.toMatchObject({code:'CONFIGURATION'});
+ expect(capturedAccountMail).toHaveLength(0);
+ await db.update(customerUser).set({active:true}).where(eq(customerUser.id,customerId));
+ await sendAccountMail(db,{kind,to:'disabled@example.invalid',url:'http://127.0.0.1:3100/account/verify?token=test'});
+ expect(capturedAccountMail).toHaveLength(1);
+ expect(capturedAccountMail[0].to).toBe('disabled@example.invalid');
 });
