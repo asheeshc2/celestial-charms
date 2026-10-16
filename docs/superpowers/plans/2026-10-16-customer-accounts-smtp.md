@@ -36,7 +36,7 @@
 
 **Interfaces:** `customerUser`, `customerSession`, `customerAccount`, `customerVerification`, `customerProfile`, `smtpConfig`, `smtpTestChallenge` exported from schema. `orderRequest.customerId` nullable FK and index `(customerId,createdAt,id)`; do not change existing request rows or the staff user table.
 
-- [ ] Write failing real-MySQL tests: existing guest rows retain NULL; a new customer owns only their linked rows; unrelated customer FK rejected; independent same-email customer/staff rows coexist; schema reset orders respect FKs; migration on nonempty source preserves existing data.
+- [ ] Write failing real-MySQL tests: existing guest rows retain NULL; a new customer owns only explicitly linked rows; absent customer or staff-only ID FK rejected, while an existing unrelated customer ID is structurally valid and must be rejected by the authenticated application boundary in Task 4; independent same-email customer/staff rows coexist; schema reset orders respect FKs; migration on nonempty source preserves existing data.
 - [ ] Run `python3 scripts/node-local.py npm run test:integration -- customer-schema` and record the expected RED failure (not a missing test-server guard).
 - [ ] Implement Drizzle models/migration, update guarded test cleanup and backup/restore coverage for new tables; rehearse against a disposable owned schema with nonempty legacy rows.
 - [ ] Repeat targeted integration GREEN, `python3 scripts/node-local.py npm run db:generate`, and commit migration/schema/tests.
@@ -67,7 +67,7 @@
 
 **Interfaces:** `getCustomerProfile`, `saveCustomerProfile` require verified customer ID; `listCustomerRequests(db,customerId,cursor)` bounded with stable keyset; `getCustomerRequest(db,customerId,id)` returns only public-safe item/contact snapshots and status. `submitRequest` takes optional authenticated verified customer identity, binds it inside existing transaction; committed replay requires matching identity rather than relinking.
 
-- [ ] Write RED tests: profile validation/prefill and snapshot independence; guest flow unchanged; old/other guest request not claimable by email/reference; account A cannot list/detail B; staff notes/quote internals excluded; unknown/invalid cursors; >one page after intervening write; forged/revoked/unverified sessions; idempotent replay after logout/account switch; in-flight form changes retained.
+- [ ] Write RED tests: profile validation/prefill and snapshot independence; guest flow unchanged; old/other guest request not claimable by email/reference; account A cannot list/detail B **or create/link a request with customer B's ID, even when that ID exists and satisfies the FK**; staff notes/quote internals excluded; unknown/invalid cursors; >one page after intervening write; forged/revoked/unverified sessions; idempotent replay after logout/account switch; in-flight form changes retained.
 - [ ] Run targeted unit/real-MySQL/browser RED, implement transaction/route/UI changes without changing existing request semantics.
 - [ ] Run GREEN targeted tests, then full unit+real-MySQL suites and browser journeys. Commit.
 
