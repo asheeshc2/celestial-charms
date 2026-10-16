@@ -5,7 +5,7 @@ import type {AppDb} from '../../src/db/client';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
 import {seedCatalog,seedPolicy} from '../helpers/fixtures';
 import {seedStaff} from '../helpers/auth';
-import {customerUser,customerProfile,orderRequest,requestEvent,requestQuote,requestItem} from '../../src/db/schema';
+import {customerUser,customerProfile,orderRequest,requestEvent,requestQuote,requestItem,productVariant} from '../../src/db/schema';
 import {reviewCart} from '../../src/modules/cart/review';
 import {signCartReview} from '../../src/modules/cart/review-token';
 import {signVisitorCookie} from '../../src/modules/cart/visitor-cookie';
@@ -94,20 +94,42 @@ it('two real same-owner writers wait on a held row lock and keyset pages do not 
  expect(wrote[0].createdAt.getTime()).not.toBe(wrote[1].createdAt.getTime());
 },60000);
 
-it.each(['guest','other customer'] as const)('concurrent same-key replay against %s never duplicates, crosses owner or leaks loser reference',async(context)=>{
+it.each(['guest','other customer'] as const)('overlapping same-key customer vs %s transactions wait on the unique index without crossing owner or leaking a reference',async(context)=>{
  const a=await person(),b=await person('other@example.invalid');const {visitor,input}=await setup();
  const contender=context==='guest'?undefined:{customer:b};
  const secondInput=context==='guest'?input:{...input,contact:{...input.contact,email:b.email}};
- const results=await Promise.allSettled([submitRequest(db,visitor,input,{customer:a}),submitRequest(db,visitor,secondInput,contender)]);
- expect(results.filter(result=>result.status==='fulfilled')).toHaveLength(1);
- const winner=results.find(result=>result.status==='fulfilled');const loser=results.find(result=>result.status==='rejected');
- if(winner?.status!=='fulfilled'||loser?.status!=='rejected')throw Error('Expected one winner');
+ // An exclusive catalog-row lock blocks A *after* its real order_request INSERT.
+ // B then reaches its own INSERT and waits for that uncommitted unique key.
+ // Both observations are scoped to this guarded schema and made before releasing the lock.
+ const [target]=await db.$client.query<import('mysql2').RowDataPacket[]>('SELECT DATABASE() AS db');
+ let release!:()=>void;const hold=new Promise<void>(resolve=>{release=resolve;});
+ let locked!:()=>void;const hasLock=new Promise<void>(resolve=>{locked=resolve;});
+ const blocker=db.transaction(async tx=>{await tx.select({id:productVariant.id}).from(productVariant).where(eq(productVariant.id,input.lines[0].variantId)).for('update');locked();await hold;});
+ await hasLock;
+ let firstSettled:Promise<PromiseSettledResult<Awaited<ReturnType<typeof submitRequest>>>[]>|undefined;
+ let outcomes:Promise<PromiseSettledResult<Awaited<ReturnType<typeof submitRequest>>>[]>|undefined;
+ try{
+  const first=submitRequest(db,visitor,input,{customer:a});
+  // Register a rejection handler immediately so a failed submission cannot go unobserved during polling.
+  firstSettled=Promise.allSettled([first]);
+  const active=async()=>{const [rows]=await db.$client.query<import('mysql2').RowDataPacket[]>('SHOW FULL PROCESSLIST');return rows.filter(row=>row.db===target[0].db&&row.Command==='Query').map(row=>String(row.Info));};
+  await expect.poll(async()=> (await active()).filter(info=>/product_variant/i.test(info)&&/FOR SHARE/i.test(info)).length,{timeout:15000}).toBe(1);
+  const second=submitRequest(db,visitor,secondInput,contender);
+  outcomes=Promise.allSettled([first,second]);
+  await expect.poll(async()=>{const statements=await active();return {first:statements.filter(info=>/product_variant/i.test(info)&&/FOR SHARE/i.test(info)).length,second:statements.filter(info=>/^insert into `?order_request`?/i.test(info)).length};},{timeout:15000}).toEqual({first:1,second:1});
+  expect(await db.select().from(orderRequest)).toHaveLength(0);
+ }finally{release();await blocker;if(outcomes)await outcomes;else if(firstSettled)await firstSettled;}
+ if(!outcomes)throw Error('Second contender did not start');
+ const results=await outcomes;
+ expect(results[0].status).toBe('fulfilled');expect(results[1].status).toBe('rejected');
+ const winner=results[0],loser=results[1];
+ if(winner.status!=='fulfilled'||loser.status!=='rejected')throw Error('Expected A to win and contender to conflict');
  expect(loser.reason).toMatchObject({code:'CONFLICT'});
  expect(JSON.stringify(loser.reason)).not.toContain(winner.value.reference);
  const rows=await db.select().from(orderRequest);expect(rows).toHaveLength(1);expect(rows[0].reference).toBe(winner.value.reference);
- expect(rows[0].customerId).toBe(results[0].status==='fulfilled'?a.id:context==='guest'?null:b.id);
- const replay=results[0].status==='fulfilled'?await submitRequest(db,visitor,input,{customer:a}):await submitRequest(db,visitor,secondInput,contender);
+ expect(rows[0].customerId).toBe(a.id);
+ const replay=await submitRequest(db,visitor,input,{customer:a});
  expect(replay.reference).toBe(winner.value.reference);expect(await db.select().from(orderRequest)).toHaveLength(1);
- expect((await listCustomerRequests(db,a.id)).requests.map(r=>r.reference)).toEqual(rows[0].customerId===a.id?[winner.value.reference]:[]);
- expect((await listCustomerRequests(db,b.id)).requests.map(r=>r.reference)).toEqual(rows[0].customerId===b.id?[winner.value.reference]:[]);
+ expect((await listCustomerRequests(db,a.id)).requests.map(r=>r.reference)).toEqual([winner.value.reference]);
+ expect((await listCustomerRequests(db,b.id)).requests).toEqual([]);
 },60000);
