@@ -59,10 +59,17 @@ export async function resetTestDatabase(db: AppDb): Promise<void> {
   // DELETE in FK dependency order; never DROP, disable FKs or mutate migration history.
   const tables = [
     'quote_item',
+    'smtp_test_challenge',
     'request_quote',
     'request_event',
     'request_item',
     'order_request',
+    'customer_session',
+    'customer_account',
+    'customer_profile',
+    'customer_verification',
+    'customer_user',
+    'smtp_config',
     'inventory_adjustment',
     'inventory_balance',
     'capacity_balance',

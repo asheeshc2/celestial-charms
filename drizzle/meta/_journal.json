@@ -64,6 +64,13 @@
       "when": 1792078851022,
       "tag": "0008_giant_sandman",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1792142364391,
+      "tag": "0009_bumpy_masque",
+      "breakpoints": true
     }
   ]
 }

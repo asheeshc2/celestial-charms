@@ -14,6 +14,7 @@ import {
 import { key, minor, createdAt, updatedAt } from './common';
 import { product, productVariant } from './catalog';
 import { user } from './auth';
+import { customerUser } from './customer';
 import {policyPublication} from './content';
 import {
   FULFILLMENT_MODES,
@@ -28,6 +29,8 @@ export const orderRequest = mysqlTable(
     fingerprint: key('fingerprint', 128).notNull(),
     contactName: varchar('contact_name', { length: 255 }).notNull(),
     email: varchar('email', { length: 255 }).notNull(),
+    // Never backfill by email: historical and future guest rows remain NULL.
+    customerId: key('customer_id').references(() => customerUser.id),
     phone: varchar('phone', { length: 32 }).notNull(),
     state: varchar('state', { length: 64 }).notNull(),
     pinCode: varchar('pin_code', { length: 6 }).notNull(),
@@ -58,6 +61,7 @@ export const orderRequest = mysqlTable(
       sql`${t.merchandiseMinor} IS NULL OR ${t.merchandiseMinor} BETWEEN 0 AND 9007199254740991`,
     ),
     index('request_queue_idx').on(t.status, t.createdAt),
+    index('request_customer_history_idx').on(t.customerId, t.createdAt, t.id),
   ],
 );
 export const requestItem = mysqlTable(

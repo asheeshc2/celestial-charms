@@ -9,6 +9,7 @@ import type {AppDb} from '../../src/db/client';
 import {getTestDb, resetTestDatabase} from '../helpers/db';
 import {seedCatalog} from '../helpers/fixtures';
 import {getHealth} from '../../src/modules/operations/health';
+import {customerUser,customerSession,customerProfile,smtpConfig,smtpTestChallenge} from '../../src/db/schema';
 import {backupTo} from '../../scripts/backup';
 import {restoreFrom} from '../../scripts/restore';
 import {assertOwnedContainer} from '../../scripts/test-target';
@@ -75,6 +76,13 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
   await writeFile(join(media,key),bytes);
   const item=await seedCatalog(db,{status:'PUBLISHED',quantity:5});
   await attachImage(item.productId,key);
+  const customerId=randomUUID(),actorId=randomUUID();
+  await db.insert(customerUser).values({id:customerId,name:'Synthetic customer',email:'restore@example.invalid',emailVerified:true});
+  await db.insert(customerProfile).values({customerId,name:'Synthetic customer',pinCode:'110001'});
+  await db.insert(customerSession).values({id:randomUUID(),userId:customerId,token:randomUUID(),expiresAt:new Date(Date.now()+60000)});
+  await db.$client.execute('INSERT INTO user (id,name,email) VALUES (?,?,?)',[actorId,'Synthetic operator','restore-operator@example.invalid']);
+  await db.insert(smtpConfig).values({id:'primary',host:'smtp.example.invalid',port:465,tlsMode:'implicit',version:1});
+  await db.insert(smtpTestChallenge).values({id:randomUUID(),configId:'primary',actorId,configVersion:1,challengeHash:'synthetic-digest',expiresAt:new Date(Date.now()+60000)});
   const [sourceRows]=await db.$client.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM product');
   const {manifestPath}=await backupTo(backup,{db,mediaRoot:media});
   process.env.RESTORE_DATABASE_URL=await restoreUrl();
@@ -99,6 +107,14 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
   try{
    const [rows]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM `'+targetDatabase+'`.`product`');
    expect(rows[0].count).toBe(sourceRows[0].count);
+   const [customers]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) count FROM `'+targetDatabase+'`.`customer_user`');
+   const [mail]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) count FROM `'+targetDatabase+'`.`smtp_config`');
+   expect(customers[0].count).toBe(1);
+   expect(mail[0].count).toBe(1);
+   for(const table of ['customer_profile','customer_session','smtp_test_challenge']){
+    const [restored]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) count FROM `'+targetDatabase+'`.`'+table+'`');
+    expect(restored[0].count).toBe(1);
+   }
   }finally{await verify.end();}
   expect(createHash('sha256').update(await readFile(join(target,key))).digest('hex')).toBe(manifest.files[0].sha256);
   await expect(restoreFrom(manifestPath,{targetDatabase,mediaRoot:target,confirmIsolated:true})).rejects.toThrow();
