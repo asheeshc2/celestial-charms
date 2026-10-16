@@ -7,7 +7,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   agentRules: false,
   async headers() {
-    return ['/admin/:path*', '/api/admin/:path*', '/api/auth/:path*'].map(source => ({
+    return ['/admin/:path*', '/api/admin/:path*', '/api/auth/:path*', '/account/verify', '/account/reset', '/api/customer-auth/:path*'].map(source => ({
       source,
       headers: [
         { key: 'Cache-Control', value: 'private, no-store, max-age=0' },

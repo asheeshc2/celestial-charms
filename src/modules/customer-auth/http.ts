@@ -17,13 +17,18 @@ const invalid=()=>Response.json({error:{code:'VALIDATION',message:'Invalid or ex
 const generic=()=>Response.json({status:true,message:'If this address is eligible, check your email.'},{headers:PRIVATE_HEADERS});
 async function limited(db:AppDb,key:string,max=5){const result=await persistentAuthLimiter(db).consume(`customer:${key}`,{window:600,max});if(!result.allowed)throw new ServiceError('RATE_LIMITED','Try again later.');}
 async function issue(db:AppDb,auth:ReturnType<typeof createCustomerAuth>,email:string,origin:string){
- const [person]=await db.select({id:customerUser.id,email:customerUser.email,active:customerUser.active,emailVerified:customerUser.emailVerified}).from(customerUser).where(eq(customerUser.email,email.toLowerCase())).limit(1);
- if(!person?.active||person.emailVerified)return;
- // All prior links are invalidated before issuing a new one; no raw token is stored.
- await db.delete(customerVerification).where(eq(customerVerification.value,person.id));
- const token=randomBytes(32).toString('base64url');
- await db.insert(customerVerification).values({id:randomUUID(),identifier:`customer-email:${digest(token)}`,value:person.id,expiresAt:new Date(Date.now()+15*60_000)});
- try{await customerSender(auth)({kind:'verify',to:person.email,url:`${origin}/account/verify?token=${token}`});}
+ const issued=await db.transaction(async tx=>{
+  // The stable customer row serializes issuance even when no verification row exists.
+  const [person]=await tx.select({id:customerUser.id,email:customerUser.email,active:customerUser.active,emailVerified:customerUser.emailVerified}).from(customerUser).where(eq(customerUser.email,email.toLowerCase())).limit(1).for('update');
+  if(!person?.active||person.emailVerified)return null;
+  const token=randomBytes(32).toString('base64url');
+  await tx.delete(customerVerification).where(eq(customerVerification.value,person.id));
+  await tx.insert(customerVerification).values({id:randomUUID(),identifier:`customer-email:${digest(token)}`,value:person.id,expiresAt:new Date(Date.now()+15*60_000)});
+  return {token,email:person.email};
+ });
+ if(!issued)return;
+ const {token}=issued;
+ try{await customerSender(auth)({kind:'verify',to:issued.email,url:`${origin}/account/verify?token=${token}`});}
  catch{await db.delete(customerVerification).where(eq(customerVerification.identifier,`customer-email:${digest(token)}`));throw new ServiceError('CONFIGURATION','Account email is unavailable.');}
 }
 async function verify(db:AppDb,token:unknown){

@@ -25,3 +25,15 @@ test('verification and reset pages reject forged links without disclosing accoun
  await page.getByRole('button',{name:'Set new password'}).click();
  await expect(page.getByRole('status')).toContainText('invalid');
 });
+test('account token pages and auth API return private no-referrer headers',async({request})=>{
+ const responses=[
+  await request.get('/account/verify?token=forged'),
+  await request.get('/account/reset?token=forged'),
+  await request.post('/api/customer-auth/verify-email',{headers:{origin:'http://127.0.0.1:3101'},data:{token:'forged'}}),
+  await request.post('/api/customer-auth/reset-password',{headers:{origin:'http://127.0.0.1:3101'},data:{token:'forged',newPassword:'synthetic-long-password'}}),
+ ];
+ for(const response of responses){
+  expect(response.headers()['referrer-policy']).toBe('no-referrer');
+  expect(response.headers()['cache-control']).toContain('no-store');
+ }
+});

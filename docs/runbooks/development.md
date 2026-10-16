@@ -30,7 +30,7 @@ Compose runs only the dedicated `celestial-charms-foundation-mysql-test-1` conta
 
 `db:test:prepare` is **destructive only to the two exact disposable schemas** `celestial_charms_integration_test` and `celestial_charms_e2e_test`. It checks explicit `TEST_PURPOSE=celestial-charms-foundation`, endpoint, user, Docker project/service/worktree labels and loopback binding before using the container's root secret. It recreates these schemas, migrates both, and records the actual server UUID in ignored `.tools/test-target.json`. Do not run it against any other database even if the name ends `_test`.
 
-`getTestDb`, fixture writers and reset re-check purpose, exact allowlisted `_test` name, connection endpoint, container ownership, database identity and server UUID. `resetTestDatabase` deletes rows transactionally in foreign-key order; it never drops tables, disables foreign keys or deletes migration history. Integration files run sequentially. Independent-connection race tests can be added later. Playwright explicitly selects `E2E_DATABASE_URL`; it never seeds development data.
+`getTestDb`, fixture writers and reset re-check purpose, exact allowlisted `_test` name, connection endpoint, container ownership, database identity and server UUID. `resetTestDatabase` deletes rows transactionally in foreign-key order; it never drops tables, disables foreign keys or deletes migration history. Integration files run sequentially, including independent-connection held-lock regressions. Playwright explicitly selects `E2E_DATABASE_URL`; it never seeds development data.
 
 ## Commands
 
@@ -55,15 +55,15 @@ For auth schema generation, the installed CLI was checked with `npx auth generat
 python3 scripts/node-local.py npx auth generate --config scripts/auth-schema.config.ts --adapter drizzle --dialect mysql --output .tools/generated-auth.ts --yes
 ```
 
-`scripts/auth-schema.config.ts` is generator-only and creates no sessions or operational accounts. Its generated output matches `src/db/schema/auth.ts`. Server-owned roles are separate tables. Real permissions, owner provisioning, sessions and auth routes belong to Task2.
+`scripts/auth-schema.config.ts` is generator-only and creates no sessions or operational accounts. Its generated output matches the staff auth schema in `src/db/schema/auth.ts`. Server-owned roles are separate tables. Permissions, owner provisioning, sessions and auth routes were added in later tasks; this Task1 schema-generation example does not provision an owner.
 
 ## Shared contracts and migrations
 
 - Lazy `readEnv(source)` validates six runtime keys and at least32 UTF-8 bytes for both secrets. No import queries a database or embeds runtime secrets into a client bundle. Public media/private staging roots must not overlap; deployment must also prevent symlink-based overlap.
 - `AppDb` / `AppTx` derive from installed Drizzle/mysql2. `withTransaction` and `appendAudit` write in the caller's transaction. Metadata allows bounded numbers, known enum values, predefined reason codes and allowlisted changed-field names; never contacts, notes or arbitrary strings. Extend the allowlist with reviewed tests, not free-text logging.
 - Integer INR values only. Strict decimal parsing does not use floating-point money arithmetic. Price limit is1,000,000,000 minor units. SQL BIGINT consumers are CHECK-bounded to JavaScript safe integers; unknown shipping/tax/total stay `null`, never silently zero.
-- All26 application tables explicitly use InnoDB, utf8mb4 and `utf8mb4_0900_as_cs` table defaults. Opaque business IDs/SKUs/slugs use NO PAD `utf8mb4_0900_bin` columns. Auth tables retain generated types with case-sensitive, accent-sensitive NO PAD defaults. SKUs are preserved literally; invalid ASCII tokens are rejected by SQL checks, not repaired.
-- `0000` is generated Better Auth schema with reviewed explicit engine/charset defaults; `0001` is business foundation; `0002` tightens quote totals against MySQL's NULL CHECK semantics. Snapshot files/journal are committed. Future migrations need review and an actual MySQL rehearsal. `db:generate` should report no changes on a clean foundation.
+- Foundation application tables explicitly use InnoDB, utf8mb4 and `utf8mb4_0900_as_cs` table defaults; inspect later migration defaults separately. Opaque business IDs/SKUs/slugs use NO PAD `utf8mb4_0900_bin` columns. Auth tables retain generated types with case-sensitive, accent-sensitive NO PAD defaults. SKUs are preserved literally; invalid ASCII tokens are rejected by SQL checks, not repaired.
+- `0000` is generated Better Auth schema with reviewed explicit engine/charset defaults; `0001` is business foundation; `0002` tightens quote totals against MySQL's NULL CHECK semantics. Later migrations and snapshots are committed; inspect the current journal rather than assuming Task1 is the complete schema. Persistent-data migration rehearsal remains a separate release gate. `db:generate` should report no changes on a clean current tree.
 - MySQL DDL implicitly commits. A failed migration may leave partial tables without a migration record: **do not** claim transactional schema rollback or blindly retry/drop development data. The recovered disposable test schema was recreated using the guard; development is migrated separately. Future persistent-data recovery needs a reviewed backup/recovery path.
 
 ## Exact pins and compatibility
