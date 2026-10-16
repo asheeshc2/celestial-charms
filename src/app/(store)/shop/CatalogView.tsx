@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import {getAuthRuntime} from '../../../modules/auth/runtime';
 import {listPublishedProducts,listPublishedTaxonomy,validateCatalogQuery} from '../../../modules/catalog/public-queries';
-import {parseCatalogParams} from '../../api/catalog/route';
+import {parseCatalogParams} from '../../../modules/catalog/params';
 import {ProductCard} from '../../../modules/catalog/components/ProductCard';
 import {FilterPanel} from '../../../modules/catalog/components/FilterPanel';
 import type {PublicTaxonomy} from '../../../modules/catalog/public-types';

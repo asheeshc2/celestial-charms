@@ -74,7 +74,7 @@ export async function handleCustomerAuth(request:Request,db?:AppDb,auth?:ReturnT
   if(route==='sign-up/email'){
    if(typeof body.name!=='string'||body.name.trim().length<1||body.name.length>100||typeof body.password!=='string'||body.password.length<12||body.password.length>128||Object.keys(body).some(k=>!['email','name','password'].includes(k)))return invalid();
    const response=await library.handler(new Request(request.url,{method:'POST',headers:request.headers,body:JSON.stringify(body)}));
-   if(response.status===200){try{await issue(connection,library,body.email as string,origin);}catch{return Response.json({error:{code:'SERVICE_UNAVAILABLE',message:'Account email is unavailable.'}},{status:503,headers:PRIVATE_HEADERS});}return generic();}
+   if(response.status===200){try{await issue(connection,library,body.email as string,origin);}catch{console.error('Customer verification delivery failed; unverified customer may request another verification email.');}return generic();}
    return generic();
   }
   if(route==='request-password-reset'){
@@ -88,7 +88,10 @@ export async function handleCustomerAuth(request:Request,db?:AppDb,auth?:ReturnT
   }
   if(route==='reset-password'&&(typeof body.token!=='string'||body.token.length>128||typeof body.newPassword!=='string'||body.newPassword.length<12||body.newPassword.length>128))return invalid();
   if(route==='reset-password'){
+   await limited(connection,`reset:client:${assertProxyContract(process.env)?request.headers.get(CLIENT_IP_HEADER):'unknown'}`,10);
    const identifier=createHash('sha256').update(`reset-password:${body.token}`).digest('base64url');
+   const [candidate]=await connection.select({id:customerVerification.id,expiresAt:customerVerification.expiresAt}).from(customerVerification).where(eq(customerVerification.identifier,identifier)).limit(1);
+   if(!candidate||candidate.expiresAt.getTime()<=Date.now())return invalid();
    const hashed=await hashPassword(body.newPassword as string);
    const changed=await connection.transaction(async tx=>{
     const [verification]=await tx.select().from(customerVerification).where(eq(customerVerification.identifier,identifier)).limit(1).for('update');

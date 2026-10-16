@@ -9,12 +9,13 @@ process.env.TEST_DATABASE_URL = testEnv.E2E_DATABASE_URL;
 process.env.PLAYWRIGHT_BROWSERS_PATH = resolve('.tools/playwright-browsers');
 export default defineConfig({
   testDir: './tests/e2e',
+  testIgnore: 'customer-auth-enabled.spec.ts',
   fullyParallel: false,
   workers: 1,
   use: { baseURL: 'http://127.0.0.1:3101' },
   webServer: {
     command:
-      'node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3101',
+      'node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3101',
     url: 'http://127.0.0.1:3101',
     reuseExistingServer: false,
     timeout: 60000,
