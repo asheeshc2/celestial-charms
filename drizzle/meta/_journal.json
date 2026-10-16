@@ -71,6 +71,13 @@
       "when": 1792142364391,
       "tag": "0009_bumpy_masque",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1792144979576,
+      "tag": "0010_curly_blade",
+      "breakpoints": true
     }
   ]
 }

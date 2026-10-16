@@ -1,0 +1,36 @@
+import { test, expect } from '@playwright/test';
+import type { AppDb } from '../../src/db/client';
+import { getTestDb, resetTestDatabase } from '../helpers/db';
+import { seedStaff } from '../helpers/auth';
+let db:AppDb;
+test.beforeAll(async()=>{db=await getTestDb();});
+test.beforeEach(async()=>{await resetTestDatabase(db);});
+test.afterAll(async()=>{await resetTestDatabase(db);await db.$client.end();});
+test('mail page and direct APIs deny anonymous and non-owner staff',async({page,request})=>{
+ expect((await request.get('/api/admin/mail')).status()).toBe(401);
+ await page.goto('/admin/mail');await expect(page).toHaveURL(/\/admin\/login$/);
+ const staff=await seedStaff(db,['CATALOG_MANAGER']);
+ await page.getByLabel('Email',{exact:true}).fill(staff.email);
+ await page.getByLabel('Password',{exact:true}).fill(staff.password);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await expect(page).toHaveURL(/\/admin$/);
+ await expect(page.getByRole('link',{name:'Mail delivery'})).toHaveCount(0);
+ expect((await page.goto('/admin/mail'))?.status()).toBe(404);
+ expect((await page.request.get('/api/admin/mail')).status()).toBe(403);
+ expect((await page.request.post('/api/admin/mail/test',{headers:{origin:'http://127.0.0.1:3101'},data:{}})).status()).toBe(403);
+});
+test('owner sees write-only SMTP controls and never receives password in GET',async({page})=>{
+ const owner=await seedStaff(db,['OWNER']);
+ await page.goto('/admin/login');
+ await page.getByLabel('Email',{exact:true}).fill(owner.email);
+ await page.getByLabel('Password',{exact:true}).fill(owner.password);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ await page.getByRole('link',{name:'Mail delivery'}).click();
+ await expect(page.getByRole('heading',{name:'SMTP delivery'})).toBeVisible();
+ expect(await page.getByLabel('SMTP password / app password').getAttribute('type')).toBe('password');
+ await expect(page.getByRole('button',{name:'Send owner test'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Confirm receipt'})).toBeVisible();
+ const result=await page.request.get('/api/admin/mail');
+ expect(result.status()).toBe(200);
+ expect(JSON.stringify(await result.json())).not.toMatch(/passwordCiphertext|app-password|"password"/);
+});

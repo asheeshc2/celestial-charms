@@ -29,6 +29,7 @@ export const smtpTestChallenge = mysqlTable('smtp_test_challenge', {
   configId: key('config_id', 32).notNull().references(() => smtpConfig.id, { onDelete: 'cascade' }),
   actorId: varchar('actor_id', { length: 36 }).notNull().references(() => user.id),
   configVersion: int('config_version').notNull(),
+  recipientHash: varchar('recipient_hash', { length: 64 }),
   challengeHash: varchar('challenge_hash', { length: 128 }).notNull(),
   expiresAt: timestamp('expires_at', { fsp: 3 }).notNull(),
   consumedAt: timestamp('consumed_at', { fsp: 3 }),

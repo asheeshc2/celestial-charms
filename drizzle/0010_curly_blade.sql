@@ -1,0 +1,1 @@
+ALTER TABLE `smtp_test_challenge` ADD `recipient_hash` varchar(64);

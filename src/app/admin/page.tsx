@@ -5,7 +5,7 @@ import { getAuthRuntime } from '../../modules/auth/runtime';
 import { getDashboardCounts } from '../../modules/reports/queries';
 import { getLaunchGates } from '../../modules/content/launch-gates';
 import { LogoutButton } from '../../modules/auth/logout-button';
-const areas:{href:string;label:string;permission:Permission}[]=[{href:'/admin/products',label:'Catalog',permission:'catalog.read'},{href:'/admin/inventory',label:'Inventory',permission:'inventory.read'},{href:'/admin/requests',label:'Requests',permission:'requests.read'},{href:'/admin/settings',label:'Settings',permission:'settings.read'},{href:'/admin/content',label:'Content',permission:'settings.read'},{href:'/admin/audit',label:'Audit history',permission:'audit.read'}];
+const areas:{href:string;label:string;permission:Permission}[]=[{href:'/admin/products',label:'Catalog',permission:'catalog.read'},{href:'/admin/inventory',label:'Inventory',permission:'inventory.read'},{href:'/admin/requests',label:'Requests',permission:'requests.read'},{href:'/admin/settings',label:'Settings',permission:'settings.read'},{href:'/admin/mail',label:'Mail delivery',permission:'staff.write'},{href:'/admin/content',label:'Content',permission:'settings.read'},{href:'/admin/audit',label:'Audit history',permission:'audit.read'}];
 export default async function AdminPage(){
  const actor=await requirePageActor();const db=getAuthRuntime().db;
  const [counts,gates]=await Promise.all([getDashboardCounts(db,actor),can(actor,'settings.read')?getLaunchGates(db):Promise.resolve(null)]);

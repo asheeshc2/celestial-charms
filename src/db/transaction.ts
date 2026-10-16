@@ -4,7 +4,7 @@ import { auditEvent, type AuditMetadata } from './schema/security';
 import { ServiceError } from '../lib/errors';
 import { FULFILLMENT_MODES, REQUEST_STATUSES } from '../modules/shared/types';
 export async function withTransaction<T>(db: AppDb, work: (tx: AppTx) => Promise<T>): Promise<T> { return db.transaction(work); }
-const fields = new Set(['name','slug','description','materials','care','safety','status','fulfillmentMode','leadTime','sku','priceMinor','quantity','capacity','media','categories','collections','shippingMinor','taxMinor','version']);
+const fields = new Set(['name','slug','description','materials','care','safety','status','fulfillmentMode','leadTime','sku','priceMinor','quantity','capacity','media','categories','collections','shippingMinor','taxMinor','version','smtpHost','smtpPort','smtpTlsMode','smtpUsername','smtpSenderAddress','smtpSenderName','smtpPassword']);
 const reasons = new Set(['MANUAL_ADJUSTMENT','CATALOG_EDIT','REQUEST_REVIEW','OWNER_REOPEN','SETTINGS_CHANGE','STAFF_CHANGE','TEST']);
 function safeMetadata(metadata: AuditMetadata | undefined): AuditMetadata | undefined {
  if(metadata===undefined) return undefined;
