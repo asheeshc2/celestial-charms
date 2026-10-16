@@ -46,6 +46,19 @@ it('rejects ownership by an absent customer and never treats staff identity as a
   expect(rows).toHaveLength(0);
 });
 
+it('accepts an existing unrelated customer ID at the FK boundary; authenticated linking must reject it later', async () => {
+  const customerA = await addCustomer('a@example.invalid');
+  const customerB = await addCustomer('b@example.invalid');
+  const requestId = id();
+  // Raw DB writes have no authenticated actor; contact email does not confer ownership.
+  await addRequest(requestId, 'a@example.invalid', customerB);
+  const [rows] = await db.$client.query<RowDataPacket[]>(
+    'SELECT id, customer_id FROM order_request WHERE id = ?', [requestId],
+  );
+  expect(rows).toMatchObject([{ id: requestId, customer_id: customerB }]);
+  expect(rows[0].customer_id).not.toBe(customerA);
+});
+
 it('isolates same-email customer and staff tables without staff role inheritance', async () => {
   const email = 'shared@example.invalid';
   const staffId = id();
