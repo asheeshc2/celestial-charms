@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'dotenv';
-import { readEnv } from '../src/lib/env.js';
-import { ServiceError } from '../src/lib/errors.js';
+import { readEnv } from '../src/lib/env';
+import { ServiceError } from '../src/lib/errors';
 
 export type TestEnv = {
   TEST_PURPOSE: string;

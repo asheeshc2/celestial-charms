@@ -1,6 +1,8 @@
 import type { NextConfig } from 'next';
 import { resolve } from 'node:path';
-const captureSmtp = process.env.TEST_PURPOSE === 'celestial-charms-foundation' && process.env.PLAYWRIGHT_CAPTURE_SMTP === 'true';
+import { assertCaptureTarget } from './scripts/capture-target';
+const captureSmtp = process.env.NODE_ENV === 'development' && process.env.PLAYWRIGHT_CAPTURE_SMTP === 'true';
+if (captureSmtp) assertCaptureTarget();
 const config: NextConfig = {
   poweredByHeader: false,
   agentRules: false,
