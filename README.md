@@ -1,0 +1,7 @@
+# Celestial Charms request-only store
+
+This worktree implements catalog browsing, request acknowledgements, a staff panel, and customer account/profile/history code. It does **not** process payments or fulfill orders. Public customer signup and customer email are **OFF** on the preview. A successful local test or synthetic mail-capture run is not evidence of real SMTP delivery or authorization to publish.
+
+Start with [local development](docs/runbooks/development.md) and the [deployment boundary](docs/runbooks/deployment.md). The [launch checklist](docs/runbooks/launch-checklist.md) records independent unresolved merchant, legal, delivery, security, and operations approvals. [Backup and isolated restore](docs/runbooks/backup-restore.md) and [owner recovery](docs/runbooks/owner-recovery.md) require guarded, authorized procedures; do not run integration/E2E reset or migration rehearsal against preview, or change its OWNER/database/media volumes.
+
+Customer release requires an authorized OWNER to verify an actual recipient mailbox through `/admin/mail`, separate successful verification and recovery delivery, and explicit operator approval of privacy, abuse, and publication controls. `CUSTOMER_AUTH_RELEASE_ENABLED`, `CUSTOMER_PRIVACY_APPROVED`, and `CUSTOMER_ABUSE_CONTROLS_APPROVED` must remain unset/false until those gates are met. Synthetic SMTP, saved configuration, and passing CI cannot substitute for them. No credentials or customer data belong in Git or test reports.

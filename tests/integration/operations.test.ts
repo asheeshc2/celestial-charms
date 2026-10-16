@@ -13,6 +13,7 @@ import {customerUser,customerSession,customerProfile,smtpConfig,smtpTestChalleng
 import {backupTo} from '../../scripts/backup';
 import {restoreFrom} from '../../scripts/restore';
 import {assertOwnedContainer} from '../../scripts/test-target';
+import {encryptPassword,decryptPassword} from '../../src/modules/mail/crypto';
 let db:AppDb;
 beforeAll(async()=>{db=await getTestDb();});
 beforeEach(async()=>{await resetTestDatabase(db);});
@@ -70,6 +71,7 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
  const media=join(dir,'media'),backup=join(dir,'backup'),target=join(dir,'restored-media');
  const targetDatabase='cc_'+randomUUID().replaceAll('-','')+'_restore_test';
  let created=false;
+ const priorKey=process.env.SMTP_CONFIG_KEY;
  try{
   await mkdir(media);
   const key=`${randomUUID()}.webp`,bytes=Buffer.from('synthetic fixture bytes');
@@ -77,11 +79,15 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
   const item=await seedCatalog(db,{status:'PUBLISHED',quantity:5});
   await attachImage(item.productId,key);
   const customerId=randomUUID(),actorId=randomUUID();
+  const originalKey=Buffer.from(randomUUID().replaceAll('-','').slice(0,32)).toString('base64');
+  const replacementKey=Buffer.from(randomUUID().replaceAll('-','').slice(0,32)).toString('base64');
+  process.env.SMTP_CONFIG_KEY=originalKey;
+  const encrypted=encryptPassword('synthetic-only');
   await db.insert(customerUser).values({id:customerId,name:'Synthetic customer',email:'restore@example.invalid',emailVerified:true});
   await db.insert(customerProfile).values({customerId,name:'Synthetic customer',pinCode:'110001'});
   await db.insert(customerSession).values({id:randomUUID(),userId:customerId,token:randomUUID(),expiresAt:new Date(Date.now()+60000)});
   await db.$client.execute('INSERT INTO user (id,name,email) VALUES (?,?,?)',[actorId,'Synthetic operator','restore-operator@example.invalid']);
-  await db.insert(smtpConfig).values({id:'primary',host:'smtp.example.invalid',port:465,tlsMode:'implicit',version:1});
+  await db.insert(smtpConfig).values({id:'primary',host:'smtp.example.invalid',port:465,tlsMode:'implicit',version:1,passwordCiphertext:encrypted,deliveryConfirmedAt:new Date()});
   await db.insert(smtpTestChallenge).values({id:randomUUID(),configId:'primary',actorId,configVersion:1,challengeHash:'synthetic-digest',expiresAt:new Date(Date.now()+60000)});
   const [sourceRows]=await db.$client.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM product');
   const {manifestPath}=await backupTo(backup,{db,mediaRoot:media});
@@ -111,6 +117,13 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
    const [mail]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) count FROM `'+targetDatabase+'`.`smtp_config`');
    expect(customers[0].count).toBe(1);
    expect(mail[0].count).toBe(1);
+   const [restoredMail]=await verify.query<RowDataPacket[]>('SELECT password_ciphertext,delivery_confirmed_at FROM `'+targetDatabase+'`.`smtp_config`');
+   expect(restoredMail[0].password_ciphertext).toBe(encrypted);
+   expect(restoredMail[0].delivery_confirmed_at).not.toBeNull();
+   process.env.SMTP_CONFIG_KEY=replacementKey;
+   expect(()=>decryptPassword(restoredMail[0].password_ciphertext)).toThrow();
+   process.env.SMTP_CONFIG_KEY=originalKey;
+   expect(decryptPassword(restoredMail[0].password_ciphertext)).toBe('synthetic-only');
    for(const table of ['customer_profile','customer_session','smtp_test_challenge']){
     const [restored]=await verify.query<RowDataPacket[]>('SELECT COUNT(*) count FROM `'+targetDatabase+'`.`'+table+'`');
     expect(restored[0].count).toBe(1);
@@ -132,6 +145,7 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
   }
   delete process.env.RESTORE_DATABASE_URL;
   delete process.env.MEDIA_ROOT;
+  if(priorKey===undefined)delete process.env.SMTP_CONFIG_KEY;else process.env.SMTP_CONFIG_KEY=priorKey;
   await rm(dir,{recursive:true,force:true});
  }
 },120000);

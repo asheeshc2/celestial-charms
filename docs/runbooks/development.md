@@ -1,6 +1,6 @@
 # Local foundation development
 
-Task1 only: an honest placeholder and shared contracts, not an operational shop, auth/session service or admin UI. Do not create production catalog, staff or customer records. No deployment, host-runtime upgrades or unrelated services are needed.
+This worktree has a request-only store, staff panel and gated customer accounts. Public customer registration is disabled on the preview. Do not create production catalog, staff or customer records. No deployment, host-runtime upgrades or unrelated services are needed.
 
 ## Reproducible runtime
 
@@ -44,9 +44,10 @@ python3 scripts/node-local.py npm run typecheck
 python3 scripts/node-local.py npm run lint
 python3 scripts/node-local.py npm run build
 python3 scripts/node-local.py npm run db:generate
+python3 scripts/node-local.py npx playwright test --config playwright.customer.config.ts # isolated capture transport, run AFTER ordinary E2E
 ```
 
-The full verification is `npm test` **and** `npm run test:e2e`; a unit-only run is not foundation acceptance. Playwright owns/stops its loopback server and refuses to reuse an unrelated running server. The browser smoke checks only the placeholder and its automated axe results, not full commerce journeys or accessibility certification.
+The full local verification is `npm test`, ordinary `npm run test:e2e`, and the separate capture-browser command above, run **serially** because browser suites reset the same guarded E2E schema. Capture uses synthetic mail only and cannot prove live delivery. Playwright owns/stops its loopback server and refuses to reuse an unrelated running server. Automated axe does not constitute manual accessibility certification. The integration DB and E2E DB are disposable; never run their reset commands on preview.
 
 For auth schema generation, the installed CLI was checked with `npx auth generate --help`; the executable is **auth**, not a guessed legacy CLI:
 

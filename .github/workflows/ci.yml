@@ -17,6 +17,8 @@ jobs:
       - run: PLAYWRIGHT_BROWSERS_PATH="$PWD/.tools/playwright-browsers" npx playwright install --with-deps chromium
       - run: npm run db:generate && git diff --exit-code -- drizzle
       - run: npm run lint && npm run typecheck && npm run test:unit && npm run test:integration && npm run test:e2e && npm run build
+      - name: Isolated customer mail-capture browser acceptance (not real delivery)
+        run: npx playwright test --config playwright.customer.config.ts
       - name: Dependency advisory gate (failure is not clean)
         run: npm audit --audit-level=moderate
       - name: Secret scan (failure is not clean)
