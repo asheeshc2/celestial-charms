@@ -12,20 +12,22 @@ import { assertOwnedContainer, configurationError } from './test-target';
 // Fresh, randomly named schema on the independent recovery server. Never
 // downgrade/reset either shared integration schema or preview. Failures leave
 // the isolated schema in place for diagnosis; no caller-supplied target URL.
+let diagnosticSchema: string | undefined;
 async function run() {
   assertOwnedContainer('mysql-restore');
   const expected = JSON.parse(readFileSync('.tools/restore-target.json', 'utf8')) as { serverUuid: string };
   const integration = JSON.parse(readFileSync('.tools/test-target.json', 'utf8')) as { serverUuid: string };
   const secret = readFileSync('.tools/secrets/mysql-root', 'utf8').trim();
   if (!expected.serverUuid || !secret || expected.serverUuid === integration.serverUuid) configurationError();
-  const root = await mysql.createConnection({ host: '127.0.0.1', port: 3319, user: 'root', password: secret });
-  const schema = `cc_${randomUUID().replaceAll('-', '')}_migration_test`;
   const journal = JSON.parse(readFileSync('drizzle/meta/_journal.json', 'utf8')) as { entries: { tag: string; when: number }[] };
   const baseline = journal.entries.slice(0, 9);
-  if (journal.entries.length < 11 || baseline.length !== 9 || baseline.some((entry, index) => !entry.tag.startsWith(`000${index}_`)) || !journal.entries[9].tag.startsWith('0009_')) configurationError();
-  const dir = process.env.TMPDIR && mkdtempSync(join(process.env.TMPDIR, 'cc-customer-migration-'));
-  if (!dir) configurationError();
+  if (journal.entries.length < 11 || baseline.length !== 9 || baseline.some((entry, index) => !entry.tag.startsWith(`000${index}_`)) || !journal.entries[9].tag.startsWith('0009_') || !process.env.TMPDIR) configurationError();
+  const root = await mysql.createConnection({ host: '127.0.0.1', port: 3319, user: 'root', password: secret });
   try {
+    const schema = `cc_${randomUUID().replaceAll('-', '')}_migration_test`;
+    diagnosticSchema = schema;
+    const dir = mkdtempSync(join(process.env.TMPDIR!, 'cc-customer-migration-'));
+    try {
     const [identity] = await root.query<RowDataPacket[]>('SELECT @@server_uuid uuid, @@default_storage_engine engine');
     if (identity[0]?.uuid !== expected.serverUuid || identity[0]?.engine !== 'InnoDB') configurationError();
     const [found] = await root.query<RowDataPacket[]>('SELECT COUNT(*) n FROM information_schema.schemata WHERE schema_name=?', [schema]);
@@ -59,8 +61,9 @@ async function run() {
         try { await assertLegacyMigrationTarget(db, schema, uuid, baseline.map(entry => entry.when)); throw new Error('Unsafe target accepted'); }
         catch (error) { if ((error as { code?: string }).code !== 'CONFIGURATION') throw error; }
       }
-      console.log(JSON.stringify({ schema, guestPreserved, staffPreserved, ownershipIndex, migrations: history.length, wrongServerRefused: true, premigratedRefused: true }));
+      console.log(JSON.stringify({ schema, staffId, guestId, guestPreserved, staffPreserved, ownershipIndex, migrations: history.length, wrongServerRefused: true, premigratedRefused: true }));
     } finally { await db.$client.end(); }
-  } finally { rmSync(dir, { recursive: true, force: true }); await root.end(); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { await root.end(); }
 }
-run().catch(() => { console.error('Migration rehearsal failed; isolated target retained for diagnosis.'); process.exitCode = 1; });
+run().catch(() => { console.error(`Migration rehearsal failed; isolated target ${diagnosticSchema ?? '(not created)'} retained for diagnosis.`); process.exitCode = 1; });
