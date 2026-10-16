@@ -41,10 +41,10 @@ export function AccountForms({ registration }: { registration: boolean }) {
   }
   return <div className="container" style={{ maxWidth: 680, padding: '3rem 1rem' }}>
     <h1>Your account</h1><p>Account access is separate from the staff panel. Shopping and guest requests remain available.</p>
-    {!checkingSession && (signedIn ? <button type="button" onClick={async () => {
+    {!checkingSession && (signedIn ? <><nav aria-label="Account navigation"><Link href="/account/profile">Edit profile</Link> · <Link href="/account/requests">Your requests</Link></nav><button type="button" onClick={async () => {
       if (await submit('sign-out', {})) { setSignedIn(false); setPassword(''); setMessage('Signed out.'); }
       else setMessage('Could not sign out. Please try again.');
-    }}>Sign out</button> : <>
+    }}>Sign out</button></> : <>
       <form onSubmit={e => run(e, 'sign-in/email')}><h2>Sign in</h2>
         <label htmlFor="account-email">Email</label><input id="account-email" type="email" required maxLength={255} autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} />
         <label htmlFor="account-password">Password</label><input id="account-password" type="password" required minLength={12} maxLength={128} autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />

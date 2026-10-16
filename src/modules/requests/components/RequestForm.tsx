@@ -8,8 +8,8 @@ import type {CartLine} from '../../cart/types';
 import type {ContactInput,SubmitRequestInput} from '../types';
 const empty:ContactInput={name:'',email:'',phone:'',stateCode:'',pinCode:''};
 const states=[['','Choose a state'],['AN','Andaman and Nicobar Islands'],['AP','Andhra Pradesh'],['AR','Arunachal Pradesh'],['AS','Assam'],['BR','Bihar'],['CG','Chhattisgarh'],['CH','Chandigarh'],['DD','Daman and Diu'],['DL','Delhi'],['DN','Dadra and Nagar Haveli'],['GA','Goa'],['GJ','Gujarat'],['HR','Haryana'],['HP','Himachal Pradesh'],['JH','Jharkhand'],['JK','Jammu and Kashmir'],['KA','Karnataka'],['KL','Kerala'],['LA','Ladakh'],['LD','Lakshadweep'],['MH','Maharashtra'],['ML','Meghalaya'],['MN','Manipur'],['MP','Madhya Pradesh'],['MZ','Mizoram'],['NL','Nagaland'],['OD','Odisha'],['PB','Punjab'],['PY','Puducherry'],['RJ','Rajasthan'],['SK','Sikkim'],['TN','Tamil Nadu'],['TR','Tripura'],['TS','Telangana'],['UK','Uttarakhand'],['UP','Uttar Pradesh'],['WB','West Bengal']];
-export function RequestForm({policyVersion}:{policyVersion:string}){
- const router=useRouter();const [contact,setContact]=useState<ContactInput>(empty),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[ready,setReady]=useState(false),[busy,setBusy]=useState(false);
+export function RequestForm({policyVersion,initialContact}:{policyVersion:string;initialContact?:ContactInput}){
+ const router=useRouter();const [contact,setContact]=useState<ContactInput>(initialContact??empty),[accepted,setAccepted]=useState(false),[error,setError]=useState(''),[ready,setReady]=useState(false),[busy,setBusy]=useState(false);
  const [lines,setLines]=useState<CartLine[]>([]);const [reviewToken,setReviewToken]=useState<string|null>(null),[receipt,setReceipt]=useState<string|null>(null);
  const pending=useRef<{signature:string;input:SubmitRequestInput}|null>(null),inFlight=useRef(false),contactNow=useRef(contact);
  useEffect(()=>{queueMicrotask(()=>{setLines(readCart(localStorage));try{setReviewToken(sessionStorage.getItem('celestial-charms-review'));}catch{setReviewToken(null);}setReady(true);});},[]);
@@ -48,7 +48,7 @@ export function RequestForm({policyVersion}:{policyVersion:string}){
  return <>{receiptNotice}<form onSubmit={event=>void send(event)} style={{maxWidth:620,display:'grid',gap:16,marginBlock:28}}>
  <p>Requesting {lines.length} option{lines.length===1?'':'s'}. Current prices and availability will be checked again on submission.</p>
  <label>Name <input required autoComplete="name" maxLength={255} value={contact.name} onChange={e=>field('name',e.target.value)}/></label>
- <label>Email <input required type="email" autoComplete="email" maxLength={254} value={contact.email} onChange={e=>field('email',e.target.value)}/></label>
+ <label>Email <input required type="email" autoComplete="email" maxLength={254} readOnly={Boolean(initialContact)} value={contact.email} onChange={e=>field('email',e.target.value)}/></label>
  <label>Phone <input required type="tel" autoComplete="tel" placeholder="+919876543210" value={contact.phone} onChange={e=>field('phone',e.target.value)}/></label>
  <label>Indian state <select required value={contact.stateCode} onChange={e=>field('stateCode',e.target.value)}>{states.map(([code,name])=><option key={code} value={code}>{name}</option>)}</select></label>
  <label>PIN code <input required inputMode="numeric" pattern="[1-9][0-9]{5}" maxLength={6} autoComplete="postal-code" value={contact.pinCode} onChange={e=>field('pinCode',e.target.value)}/></label>

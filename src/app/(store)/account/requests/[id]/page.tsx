@@ -1,0 +1,8 @@
+import Link from 'next/link';
+import {headers} from 'next/headers';
+import {notFound,redirect} from 'next/navigation';
+import {requireVerifiedCustomer} from '../../../../../modules/customer-auth/session';
+import {getCustomerAuthRuntime} from '../../../../../modules/customer-auth/runtime';
+import {getCustomerRequest} from '../../../../../modules/customer/queries';
+export const dynamic='force-dynamic';
+export default async function RequestDetailPage({params}:{params:Promise<{id:string}>}){let customer;try{customer=await requireVerifiedCustomer(await headers());}catch{redirect('/account');}const {id}=await params;const detail=await getCustomerRequest(getCustomerAuthRuntime().db,customer.id,id);if(!detail)notFound();return <main id="main" className="container"><h1>Request {detail.reference}</h1><p>Status: {detail.status.replaceAll('_',' ')}</p><p>Unpaid request only. No stock is reserved; quotes, shipping, tax and availability remain advisory until reviewed.</p><h2>Contact at submission</h2><dl><dt>Name</dt><dd>{detail.contact.name}</dd><dt>Email</dt><dd>{detail.contact.email}</dd><dt>Phone</dt><dd>{detail.contact.phone}</dd><dt>State</dt><dd>{detail.contact.stateCode}</dd><dt>PIN</dt><dd>{detail.contact.pinCode}</dd>{detail.contact.note&&<><dt>Product note</dt><dd>{detail.contact.note}</dd></>}</dl><h2>Requested items</h2><ul>{detail.items.map((item,index)=><li key={index}>{item.productName} — {item.variantName} ({item.sku}), quantity {item.quantity}{item.unitPriceMinor!==null?` · listed ₹${(item.unitPriceMinor/100).toFixed(2)}`:''}</li>)}</ul><p>Privacy policy acknowledged: {detail.policyVersion}</p><Link href="/account/requests">All your requests</Link></main>}

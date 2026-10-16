@@ -6,6 +6,7 @@ import {trustedIpHash} from '../../../lib/security/visitor';
 import {assertMutationOrigin} from '../../../lib/security/origin';
 import {ServiceError} from '../../../lib/errors';
 import {toApiResult} from '../../../lib/http';
+import {requireVerifiedCustomer} from '../../../modules/customer-auth/session';
 export const dynamic='force-dynamic';
 export const revalidate=0;
 const headers={'Cache-Control':'private, no-store, max-age=0','X-Content-Type-Options':'nosniff'};
@@ -25,7 +26,9 @@ export async function POST(request:Request):Promise<Response>{
   const cookie=(request.headers.get('cookie')??'').split(';').map(part=>part.trim()).find(part=>part.startsWith('cc_visitor='))?.slice('cc_visitor='.length);
   const visitorId=verifyVisitorCookie(cookie);if(!visitorId)throw new ServiceError('CART_CHANGED','Review visitor changed');
   const input=parseRequestInput(await boundedJson(request));
-  return submitRequest(getAuthRuntime().db,visitorId,input,{ipHash:trustedIpHash(request)});
+  const hasCustomerCookie=(request.headers.get('cookie')??'').split(';').some(part=>/^\s*(?:__Secure-)?customer_auth\.session_token=/.test(part));
+  const customer=hasCustomerCookie?await requireVerifiedCustomer(request.headers):undefined;
+  return submitRequest(getAuthRuntime().db,visitorId,input,{ipHash:trustedIpHash(request),customer});
  });
  return Response.json(result.body,{status:result.status,headers});
 }

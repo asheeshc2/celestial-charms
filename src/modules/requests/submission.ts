@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {eq,and,inArray} from 'drizzle-orm';
+import {eq,and,inArray,desc} from 'drizzle-orm';
 import type {AppDb} from '../../db/client';
-import {orderRequest,requestItem,requestEvent,contentPage,policyPublication,productVariant,product,inventoryBalance,capacityBalance} from '../../db/schema';
+import {orderRequest,requestItem,requestEvent,contentPage,policyPublication,productVariant,product,inventoryBalance,capacityBalance,customerUser} from '../../db/schema';
 import {ServiceError} from '../../lib/errors';
 import {limitAction} from '../../lib/security/rate-limit';
 import {reviewCart,compareCartReviews} from '../cart/review';
@@ -12,16 +12,16 @@ import type {SubmitRequestInput,RequestReceipt} from './types';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const conflict=()=>new ServiceError('CONFLICT','This submission key was already used for different details.');
 function codeOf(error:unknown):string|undefined{if(!error||typeof error!=='object')return undefined;const e=error as {code?:string;cause?:{code?:string}};return e.code??e.cause?.code;}
-export async function submitRequest(db:AppDb,visitorId:string,value:SubmitRequestInput,options?:{ipHash?:string}):Promise<RequestReceipt>{
+export async function submitRequest(db:AppDb,visitorId:string,value:SubmitRequestInput,options?:{ipHash?:string;customer?:{id:string;email:string}}):Promise<RequestReceipt>{
  if(!uuid.test(visitorId))throw new ServiceError('CART_CHANGED','Visitor session changed');
  const input=parseRequestInput(value);
  const submissionKey=scopedHash('request-key',`${visitorId}:${input.idempotencyKey}`);
  const fingerprint=fingerprintSubmission(input);
  // A committed replay is resolved before token expiry, rate limits, stock and policy checks.
  const existing=async():Promise<RequestReceipt|null>=>{
-  const [row]=await db.select({reference:orderRequest.reference,fingerprint:orderRequest.fingerprint}).from(orderRequest).where(eq(orderRequest.submissionKey,submissionKey));
+  const [row]=await db.select({reference:orderRequest.reference,fingerprint:orderRequest.fingerprint,customerId:orderRequest.customerId}).from(orderRequest).where(eq(orderRequest.submissionKey,submissionKey));
   if(!row)return null;
-  if(row.fingerprint!==fingerprint)throw conflict();
+  if(row.fingerprint!==fingerprint||row.customerId!==(options?.customer?.id??null))throw conflict();
   return {reference:row.reference,status:'AWAITING_REVIEW'};
  };
  const previous=await existing();if(previous)return previous;
@@ -32,8 +32,16 @@ export async function submitRequest(db:AppDb,visitorId:string,value:SubmitReques
    return await db.transaction(async tx=>{
     const id=randomUUID(),reference=`CC-${randomUUID()}`;
     const {contact}=input;
+    let ownedCreatedAt:Date|undefined;
+    if(options?.customer){
+     const [owner]=await tx.select({id:customerUser.id}).from(customerUser).where(and(eq(customerUser.id,options.customer.id),eq(customerUser.email,options.customer.email),eq(customerUser.emailVerified,true),eq(customerUser.active,true))).for('update');
+     if(!owner)throw new ServiceError('UNAUTHENTICATED','Customer session changed');
+     if(contact.email.toLowerCase()!==options.customer.email.toLowerCase())throw new ServiceError('VALIDATION','Verified email required');
+     const [latest]=await tx.select({createdAt:orderRequest.createdAt}).from(orderRequest).where(eq(orderRequest.customerId,owner.id)).orderBy(desc(orderRequest.createdAt)).limit(1);
+     const now=Date.now();ownedCreatedAt=new Date(Math.max(now,(latest?.createdAt.getTime()??0)+1));
+    }
     // Claim the unique visitor-scoped key inside the transaction; an aborted write releases it.
-    await tx.insert(orderRequest).values({id,reference,submissionKey,fingerprint,contactName:contact.name,email:contact.email,phone:contact.phone,state:contact.stateCode,pinCode:contact.pinCode,note:contact.note??null,policyVersion:input.policyVersion,merchandiseMinor:null});
+    await tx.insert(orderRequest).values({id,reference,submissionKey,fingerprint,customerId:options?.customer?.id??null,...(ownedCreatedAt?{createdAt:ownedCreatedAt}:{}),contactName:contact.name,email:contact.email,phone:contact.phone,state:contact.stateCode,pinCode:contact.pinCode,note:contact.note??null,policyVersion:input.policyVersion,merchandiseMinor:null});
     // Lock the catalog and availability before the first consistent read in
     // REPEATABLE READ; a concurrent adjustment must finish before revalidation.
     const variantIds=input.lines.map(line=>line.variantId).sort();
