@@ -1,0 +1,3 @@
+# Reviewed false positive: design prose, not a credential (generic-api-key).
+# Limit suppression to the exact historical commit/path/rule/line fingerprint.
+20f6a19acd431d913bd3808b380b05278196eca6:docs/superpowers/specs/2026-10-13-celestial-charms-store-design.md:generic-api-key:45
