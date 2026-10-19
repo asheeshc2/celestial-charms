@@ -87,6 +87,9 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
   await db.insert(customerProfile).values({customerId,name:'Synthetic customer',pinCode:'110001'});
   await db.insert(customerSession).values({id:randomUUID(),userId:customerId,token:randomUUID(),expiresAt:new Date(Date.now()+60000)});
   await db.$client.execute('INSERT INTO user (id,name,email) VALUES (?,?,?)',[actorId,'Synthetic operator','restore-operator@example.invalid']);
+  const auditMetadata={__buffer:'json-key-not-binary',reason:'synthetic restore',changes:{before:null,after:['new',2]},flags:{verified:true}};
+  const auditId=randomUUID();
+  await db.$client.execute('INSERT INTO audit_event (id,actor_id,action,entity_type,entity_id,metadata) VALUES (?,?,?,?,?,?)',[auditId,actorId,'RESTORE_TEST','user',actorId,JSON.stringify(auditMetadata)]);
   await db.insert(smtpConfig).values({id:'primary',host:'smtp.example.invalid',port:465,tlsMode:'implicit',version:1,passwordCiphertext:encrypted,deliveryConfirmedAt:new Date()});
   await db.insert(smtpTestChallenge).values({id:randomUUID(),configId:'primary',actorId,configVersion:1,challengeHash:'synthetic-digest',expiresAt:new Date(Date.now()+60000)});
   const [sourceRows]=await db.$client.query<RowDataPacket[]>('SELECT COUNT(*) AS count FROM product');
@@ -120,6 +123,9 @@ test('snapshot backup restores attached image on distinct owned server, rejectin
    const [restoredMail]=await verify.query<RowDataPacket[]>('SELECT password_ciphertext,delivery_confirmed_at FROM `'+targetDatabase+'`.`smtp_config`');
    expect(restoredMail[0].password_ciphertext).toBe(encrypted);
    expect(restoredMail[0].delivery_confirmed_at).not.toBeNull();
+   const [restoredAudit]=await verify.query<RowDataPacket[]>('SELECT metadata FROM `'+targetDatabase+'`.`audit_event` WHERE id=?',[auditId]);
+   expect(restoredAudit).toHaveLength(1);
+   expect(restoredAudit[0].metadata).toEqual(auditMetadata);
    process.env.SMTP_CONFIG_KEY=replacementKey;
    expect(()=>decryptPassword(restoredMail[0].password_ciphertext)).toThrow();
    process.env.SMTP_CONFIG_KEY=originalKey;

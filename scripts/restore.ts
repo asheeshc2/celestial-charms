@@ -64,11 +64,25 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
   while(ordered.length<tables.length){const ready=[...dependencies].find(([name,parents])=>!ordered.includes(name)&&[...parents].every(parent=>ordered.includes(parent)));if(!ready)throw new Error('Cyclic table dependencies; manual review required.');ordered.push(ready[0]);}
   await conn.query('CREATE DATABASE '+identifier(targetDatabase)+' CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs');
   await conn.query('USE '+identifier(targetDatabase));
-  for(const name of ordered){const table=tables.find(row=>row.name===name)!;await conn.query(table.ddl);for(const row of table.rows){
-   const keys=Object.keys(row);if(!keys.length)throw new Error('Invalid empty row.');
-   const values=keys.map(key=>{const value=row[key];return value&&typeof value==='object'&&'__buffer' in value?Buffer.from((value as {__buffer:string}).__buffer,'base64'):value;});
-   await conn.query('INSERT INTO '+identifier(name)+' ('+keys.map(identifier).join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')',values);
-  }}
+  for(const name of ordered){const table=tables.find(row=>row.name===name)!;
+   // SHOW CREATE TABLE lists each column at the start of its own line; use its type,
+   // not the runtime shape (JSON objects can resemble encoded binary values).
+   const columns=new Map([...table.ddl.matchAll(/^[ \t]*`([A-Za-z0-9_]+)`[ \t]+([A-Za-z0-9_]+)/gm)].map(([,column,type])=>[column,type.toLowerCase()]));
+   if(!columns.size)throw new Error('Invalid table columns.');
+   await conn.query(table.ddl);for(const row of table.rows){
+    if(!row||typeof row!=='object'||Array.isArray(row)||Object.getPrototypeOf(row)!==Object.prototype)throw new Error('Invalid backup row.');
+    const keys=Object.keys(row);if(!keys.length||keys.some(key=>!columns.has(key)))throw new Error('Invalid backup row columns.');
+    const values=keys.map(key=>{
+     const value=row[key];
+     if(columns.get(key)==='json')return value===null?null:JSON.stringify(value);
+     if(value&&typeof value==='object'){
+      if(!Array.isArray(value)&&Object.keys(value).length===1&&Object.hasOwn(value,'__buffer')&&typeof (value as {__buffer:unknown}).__buffer==='string')return Buffer.from((value as {__buffer:string}).__buffer,'base64');
+      throw new Error('Invalid non-JSON backup value.');
+     }
+     return value;
+    });
+    await conn.query('INSERT INTO '+identifier(name)+' ('+keys.map(identifier).join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')',values);
+   }}
   // Verify counts before copying media. A failed restore leaves an isolated schema for diagnosis.
   for(const table of tables){const [count]=await conn.query<RowDataPacket[]>('SELECT COUNT(*) AS n FROM '+identifier(table.name));if(count[0].n!==table.count)throw new Error('Restored row count mismatch.');}
   if(!mediaExisting)await mkdir(media,{recursive:true,mode:0o700});
