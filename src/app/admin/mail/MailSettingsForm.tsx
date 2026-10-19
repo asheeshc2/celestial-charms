@@ -15,6 +15,27 @@ export function MailSettingsForm({initial}:{initial:MailSettingsPublic}){
   }catch {setStatus('Mail action failed.');return false;}finally{setBusy(false);}
  }
  async function save(event:FormEvent){event.preventDefault();if(await call('/api/admin/mail',{...values,expectedVersion:settings.version}))setValues(previous=>({...previous,password:'',removePassword:false}));}
+ async function testSmtp(){
+  if(!settings.keyAvailable)return;
+  setBusy(true);setStatus('');
+  try {
+   const changed=values.password!==''||values.removePassword||(['host','port','tlsMode','username','senderAddress','senderName'] as const).some(key=>values[key]!==settings[key]);
+   if(changed){
+    const saved=await fetch('/api/admin/mail',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...values,expectedVersion:settings.version})});
+    const result=await saved.json();
+    if(!saved.ok){setStatus(result.error?.message??'SMTP settings could not be saved.');return;}
+    setSettings(result.data as MailSettingsPublic);
+    setValues(previous=>({...previous,password:'',removePassword:false}));
+   }
+   const response=await fetch('/api/admin/mail/check',{method:'POST'});
+   const result=await response.json();
+   if(!response.ok){setStatus(result.error?.message??'SMTP connection check failed.');return;}
+   if(result.data?.verified){setStatus('SMTP connection and authentication verified. No message sent; mailbox receipt not confirmed by this check.');return;}
+   const labels:Record<string,string>={DNS:'DNS lookup',CONNECT:'Connection',TLS:'TLS',AUTH:'Authentication',UNKNOWN:'SMTP'};
+   setStatus(`${labels[result.data?.category]??labels.UNKNOWN} check failed. No message sent; mailbox receipt not confirmed by this check.`);
+  }catch{setStatus('SMTP connection check failed. No message sent.');}
+  finally{setBusy(false);}
+ }
  async function confirm(){if(await call('/api/admin/mail/confirm',{challenge})) {setChallenge('');const response=await fetch('/api/admin/mail',{cache:'no-store'});if(response.ok)setSettings((await response.json()).data as MailSettingsPublic);}}
  return <><form onSubmit={save}><h2>Sender settings</h2>
   <label htmlFor="mail-host">SMTP host</label><input id="mail-host" required maxLength={253} value={values.host} onChange={e=>setValues({...values,host:e.target.value})}/>
@@ -26,6 +47,8 @@ export function MailSettingsForm({initial}:{initial:MailSettingsPublic}){
   <p>{settings.hasPassword?'An encrypted password is stored. Leave blank to retain it.':'No password stored.'}</p>
   <label htmlFor="mail-remove"><input id="mail-remove" type="checkbox" checked={values.removePassword} onChange={e=>setValues({...values,removePassword:e.target.checked,password:''})}/> Remove stored SMTP password and disable delivery</label>
   <button type="submit" disabled={busy||!settings.keyAvailable}>Save SMTP settings</button>
+  <button type="button" disabled={busy||!settings.keyAvailable} onClick={event=>{if(event.currentTarget.form?.reportValidity())void testSmtp();}}>Test SMTP</button>
+  <p>Test SMTP saves any edits first, then checks DNS, connection, TLS and authentication. It sends no message and cannot confirm mailbox receipt.</p>
  </form><section><h2>Delivery proof</h2><p>{settings.keyAvailable?'Encryption key available.':'Operator encryption key unavailable. Ask the operator to restore it or re-enter the credential after a key change.'} {settings.deliveryConfirmedAt?`Receipt confirmed at ${settings.deliveryConfirmedAt}.`:'Delivery not confirmed.'}</p>
  <button type="button" disabled={busy||!settings.hasPassword||!settings.keyAvailable} onClick={()=>void call('/api/admin/mail/test')}>Send owner test</button>
  <label htmlFor="mail-challenge">Challenge from owner mailbox</label><input id="mail-challenge" inputMode="text" autoComplete="off" maxLength={12} value={challenge} onChange={e=>setChallenge(e.target.value.toUpperCase())}/>

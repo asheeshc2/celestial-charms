@@ -8,7 +8,7 @@ import { ServiceError } from '../../lib/errors';
 import type { Actor } from '../shared/types';
 import { decryptPassword, encryptPassword, mailKeyAvailable } from './crypto';
 import { parseMailSettings } from './validation';
-import { deliverSmtp, type DeliveryConfig } from './transport';
+import { deliverSmtp, verifySmtp, type DeliveryConfig } from './transport';
 const ID='primary';
 export type MailSettingsPublic = {version:number;host:string;port:465|587;tlsMode:'implicit'|'starttls';username:string;senderAddress:string;senderName:string;hasPassword:boolean;deliveryConfirmedAt:string|null;keyAvailable:boolean};
 export type MailSender = (config:DeliveryConfig,to:string,subject:string,text:string)=>Promise<void>;
@@ -53,6 +53,14 @@ function ready(row:typeof smtpConfig.$inferSelect|undefined):DeliveryConfig {
  return {host:row.host,port:row.port,tlsMode:row.tlsMode as 'implicit'|'starttls',username:row.username,senderAddress:row.senderAddress,senderName:row.senderName,password:decryptPassword(row.passwordCiphertext)};
 }
 function digest(value:string){return createHash('sha256').update(value).digest('hex');}
+export async function checkOwnerSmtp(db:AppDb,actor:Actor):Promise<void> {
+ await ownerOnly(db,actor);
+ const [row]=await db.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);
+ const config=ready(row);
+ const rate=await persistentAuthLimiter(db).consume(`smtp:check:${actor.id}`,{window:60,max:1});
+ if(!rate.allowed)throw new ServiceError('RATE_LIMITED','Try again later.');
+ await verifySmtp(config);
+}
 export async function sendOwnerTest(db:AppDb,actor:Actor,deliver:MailSender=deliverSmtp):Promise<void> {
  const {email}=await ownerOnly(db,actor);
  const [row]=await db.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);

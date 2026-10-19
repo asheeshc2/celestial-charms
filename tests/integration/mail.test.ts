@@ -3,20 +3,35 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import { eq } from 'drizzle-orm';
 import type { AppDb } from '../../src/db/client';
 import { auditEvent, customerUser, role, smtpConfig, smtpTestChallenge, user, userRole } from '../../src/db/schema';
-import { readMailSettings, saveMailSettings, sendOwnerTest, confirmOwnerTest, sendAccountMail } from '../../src/modules/mail/service';
+import { readMailSettings, saveMailSettings, sendOwnerTest, confirmOwnerTest, sendAccountMail, checkOwnerSmtp } from '../../src/modules/mail/service';
 import { bootstrapOwner } from '../../src/modules/auth/provisioning';
 import { getTestDb, resetTestDatabase } from '../helpers/db';
 import type { Actor } from '../../src/modules/shared/types';
 const capturedAccountMail=vi.hoisted(() => [] as {to:string;subject:string;text:string}[]);
-vi.mock('../../src/modules/mail/transport', () => ({deliverSmtp:async (_config:unknown,to:string,subject:string,text:string) => {capturedAccountMail.push({to,subject,text});}}));
+const checkedConfigs=vi.hoisted(()=>[] as {host:string;password:string}[]);
+vi.mock('../../src/modules/mail/transport', () => ({deliverSmtp:async (_config:unknown,to:string,subject:string,text:string) => {capturedAccountMail.push({to,subject,text});},verifySmtp:async(config:{host:string;password:string})=>{checkedConfigs.push(config);}}));
 let db: AppDb, owner: Actor;
 const input = { host: 'smtp.example.com', port: 587, tlsMode: 'starttls', username: 'mailer', senderAddress: 'mail@example.com', senderName: 'Celestial Charms', password: 'fake-app-password', removePassword: false };
 const messages: { to: string; text: string }[] = [];
 const fakeDeliver = async (_config: unknown, to: string, _subject: string, text: string) => { messages.push({ to, text }); };
 beforeAll(async () => { process.env.APP_URL='http://127.0.0.1:3100'; db = await getTestDb(); });
-beforeEach(async () => { await resetTestDatabase(db); process.env.SMTP_CONFIG_KEY = Buffer.alloc(32, 3).toString('base64'); owner = { id: randomUUID(), roles: ['OWNER'] }; await db.insert(user).values({ id: owner.id, name: 'Operator', email: 'owner@example.invalid', emailVerified: false }); await db.insert(role).values([{name:'OWNER'}, {name:'CATALOG_MANAGER'}]); await db.insert(userRole).values({userId:owner.id,roleName:'OWNER'}); messages.length = 0; capturedAccountMail.length=0; });
+beforeEach(async () => { await resetTestDatabase(db); process.env.SMTP_CONFIG_KEY = Buffer.alloc(32, 3).toString('base64'); owner = { id: randomUUID(), roles: ['OWNER'] }; await db.insert(user).values({ id: owner.id, name: 'Operator', email: 'owner@example.invalid', emailVerified: false }); await db.insert(role).values([{name:'OWNER'}, {name:'CATALOG_MANAGER'}]); await db.insert(userRole).values({userId:owner.id,roleName:'OWNER'}); messages.length = 0; capturedAccountMail.length=0; checkedConfigs.length=0; });
 afterEach(() => { delete process.env.SMTP_CONFIG_KEY; delete process.env.CUSTOMER_AUTH_RELEASE_ENABLED; delete process.env.CUSTOMER_PRIVACY_APPROVED; });
 afterAll(async () => { if (db) { await resetTestDatabase(db); await db.$client.end(); } });
+it('owner SMTP check uses saved decrypted credentials, throttles and never creates receipt proof',async()=>{
+ await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'CONFIGURATION'});
+ await saveMailSettings(db,owner,input,0);
+ await expect(checkOwnerSmtp(db,{id:owner.id,roles:['CATALOG_MANAGER']})).rejects.toMatchObject({code:'FORBIDDEN'});
+ await checkOwnerSmtp(db,owner);
+ expect(checkedConfigs).toMatchObject([{host:'smtp.example.com',password:'fake-app-password'}]);
+ expect(await db.select().from(smtpTestChallenge)).toHaveLength(0);
+ expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
+ expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
+ await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'RATE_LIMITED'});
+ expect(checkedConfigs).toHaveLength(1);
+ delete process.env.SMTP_CONFIG_KEY;
+ await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'CONFIGURATION'});
+});
 it('denies non-owner and revoked roles on direct service calls', async () => {
  const other: Actor = { id: owner.id, roles: ['CATALOG_MANAGER'] };
  await expect(readMailSettings(db, other)).rejects.toMatchObject({code:'FORBIDDEN'});

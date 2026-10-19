@@ -3,6 +3,18 @@ import type { MailInput } from './validation';
 import { resolvePublicSmtp } from './validation';
 import { ServiceError } from '../../lib/errors';
 export type DeliveryConfig = Omit<MailInput,'removePassword'>;
+export type SmtpCheckCategory = 'DNS'|'CONNECT'|'TLS'|'AUTH'|'UNKNOWN';
+export class SmtpCheckError extends ServiceError {
+ constructor(public readonly category:SmtpCheckCategory){super('CONFIGURATION',`SMTP ${category.toLowerCase()} check failed.`);}
+}
+function checkCategory(error:unknown):SmtpCheckCategory {
+ const value=error && typeof error==='object'?error as {code?:unknown;reason?:unknown}:{};
+ if(value.code==='EAUTH')return 'AUTH';
+ if(['ETLS','ECERT','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE','ERR_TLS_CERT_ALTNAME_INVALID'].includes(String(value.code)) || (value.code==='ESOCKET' && /cert|tls|ssl/i.test(String(value.reason))))return 'TLS';
+ if(['ENOTFOUND','EAI_AGAIN','ENODATA'].includes(String(value.code)))return 'DNS';
+ if(['ECONNECTION','ECONNREFUSED','ETIMEDOUT','ECONNRESET','EHOSTUNREACH','ENETUNREACH','ESOCKET'].includes(String(value.code)))return 'CONNECT';
+ return 'UNKNOWN';
+}
 export function smtpOptions(config: DeliveryConfig, pinnedAddress: string) {
  return {
   host: pinnedAddress, port: config.port, secure: config.port === 465,
@@ -21,4 +33,18 @@ export async function deliverSmtp(config: DeliveryConfig,to: string,subject: str
   if (!result.accepted.includes(to) || result.rejected.length) throw Error('not accepted');
  } catch { throw new ServiceError('CONFIGURATION','Mail delivery is unavailable.'); }
  finally { transport.close(); }
+}
+export async function verifySmtp(
+ config:DeliveryConfig,
+ resolve:typeof resolvePublicSmtp=resolvePublicSmtp,
+ create:typeof nodemailer.createTransport=nodemailer.createTransport,
+):Promise<void>{
+ let pinned:string;
+ try {pinned=await resolve(config.host);}catch{throw new SmtpCheckError('DNS');}
+ let transport:ReturnType<typeof nodemailer.createTransport>;
+ try {transport=create(smtpOptions(config,pinned));}
+ catch(error){throw new SmtpCheckError(checkCategory(error));}
+ try {await transport.verify();}
+ catch(error){throw new SmtpCheckError(checkCategory(error));}
+ finally{transport.close();}
 }
