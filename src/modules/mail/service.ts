@@ -40,6 +40,7 @@ export async function saveMailSettings(db:AppDb,actor:Actor,input:unknown,expect
   const passwordCiphertext=data.removePassword?null:data.password?encryptPassword(data.password):previous?.passwordCiphertext??null;
   const changedFields: string[] = (['host','port','tlsMode','username','senderAddress','senderName'] as const).filter(k=>previous?.[k]!==data[k]).map(k=>({host:'smtpHost',port:'smtpPort',tlsMode:'smtpTlsMode',username:'smtpUsername',senderAddress:'smtpSenderAddress',senderName:'smtpSenderName'} as const)[k]);
   if (previous?.passwordCiphertext!==passwordCiphertext) changedFields.push('smtpPassword');
+  if(previous&&changedFields.length===0)return view(previous);
   const next={host:data.host,port:data.port,tlsMode:data.tlsMode,username:data.username,senderAddress:data.senderAddress,senderName:data.senderName,passwordCiphertext,deliveryConfirmedAt:null,version:expectedVersion+1};
   if (previous) await tx.update(smtpConfig).set(next).where(eq(smtpConfig.id,ID));
   else await tx.insert(smtpConfig).values({id:ID,...next});
@@ -53,13 +54,23 @@ function ready(row:typeof smtpConfig.$inferSelect|undefined):DeliveryConfig {
  return {host:row.host,port:row.port,tlsMode:row.tlsMode as 'implicit'|'starttls',username:row.username,senderAddress:row.senderAddress,senderName:row.senderName,password:decryptPassword(row.passwordCiphertext)};
 }
 function digest(value:string){return createHash('sha256').update(value).digest('hex');}
-export async function checkOwnerSmtp(db:AppDb,actor:Actor):Promise<void> {
+export async function checkOwnerSmtp(db:AppDb,actor:Actor,expectedVersion:number):Promise<void> {
  await ownerOnly(db,actor);
+ if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)throw new ServiceError('VALIDATION','Invalid version.');
  const [row]=await db.select().from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);
+ if((row?.version??0)!==expectedVersion) return conflict();
  const config=ready(row);
  const rate=await persistentAuthLimiter(db).consume(`smtp:check:${actor.id}`,{window:60,max:1});
  if(!rate.allowed)throw new ServiceError('RATE_LIMITED','Try again later.');
- await verifySmtp(config);
+ const stillCurrent=async()=>{
+  const [current]=await db.select({version:smtpConfig.version}).from(smtpConfig).where(eq(smtpConfig.id,ID)).limit(1);
+  if((current?.version??0)!==expectedVersion) return conflict();
+ };
+ await stillCurrent();
+ let failure:unknown;
+ try {await verifySmtp(config);}catch(error){failure=error;}
+ await stillCurrent();
+ if(failure)throw failure;
 }
 export async function sendOwnerTest(db:AppDb,actor:Actor,deliver:MailSender=deliverSmtp):Promise<void> {
  const {email}=await ownerOnly(db,actor);

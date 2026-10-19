@@ -42,7 +42,7 @@ export async function verifySmtp(
  let pinned:string;
  try {pinned=await resolve(config.host);}catch{throw new SmtpCheckError('DNS');}
  let transport:ReturnType<typeof nodemailer.createTransport>;
- try {transport=create(smtpOptions(config,pinned));}
+ try {transport=create({...smtpOptions(config,pinned),forceAuth:true});}
  catch(error){throw new SmtpCheckError(checkCategory(error));}
  try {await transport.verify();}
  catch(error){throw new SmtpCheckError(checkCategory(error));}

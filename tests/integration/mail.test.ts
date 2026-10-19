@@ -19,18 +19,38 @@ beforeEach(async () => { await resetTestDatabase(db); process.env.SMTP_CONFIG_KE
 afterEach(() => { delete process.env.SMTP_CONFIG_KEY; delete process.env.CUSTOMER_AUTH_RELEASE_ENABLED; delete process.env.CUSTOMER_PRIVACY_APPROVED; });
 afterAll(async () => { if (db) { await resetTestDatabase(db); await db.$client.end(); } });
 it('owner SMTP check uses saved decrypted credentials, throttles and never creates receipt proof',async()=>{
- await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'CONFIGURATION'});
- await saveMailSettings(db,owner,input,0);
- await expect(checkOwnerSmtp(db,{id:owner.id,roles:['CATALOG_MANAGER']})).rejects.toMatchObject({code:'FORBIDDEN'});
- await checkOwnerSmtp(db,owner);
+ await expect(checkOwnerSmtp(db,owner,0)).rejects.toMatchObject({code:'CONFIGURATION'});
+ const saved=await saveMailSettings(db,owner,input,0);
+ await expect(checkOwnerSmtp(db,{id:owner.id,roles:['CATALOG_MANAGER']},saved.version)).rejects.toMatchObject({code:'FORBIDDEN'});
+ await checkOwnerSmtp(db,owner,saved.version);
  expect(checkedConfigs).toMatchObject([{host:'smtp.example.com',password:'fake-app-password'}]);
  expect(await db.select().from(smtpTestChallenge)).toHaveLength(0);
  expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
  expect((await db.select({verified:user.emailVerified}).from(user).where(eq(user.id,owner.id)))[0].verified).toBe(false);
- await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'RATE_LIMITED'});
+ await expect(checkOwnerSmtp(db,owner,saved.version)).rejects.toMatchObject({code:'RATE_LIMITED'});
  expect(checkedConfigs).toHaveLength(1);
  delete process.env.SMTP_CONFIG_KEY;
- await expect(checkOwnerSmtp(db,owner)).rejects.toMatchObject({code:'CONFIGURATION'});
+ await expect(checkOwnerSmtp(db,owner,saved.version)).rejects.toMatchObject({code:'CONFIGURATION'});
+});
+it('rejects stale saved SMTP versions before the network check',async()=>{
+ const first=await saveMailSettings(db,owner,input,0);
+ const second=await saveMailSettings(db,owner,{...input,senderName:'Updated',password:''},first.version);
+ await expect(checkOwnerSmtp(db,owner,first.version)).rejects.toMatchObject({code:'CONFLICT'});
+ expect(checkedConfigs).toHaveLength(0);
+ await checkOwnerSmtp(db,owner,second.version);
+ expect(checkedConfigs).toMatchObject([{host:'smtp.example.com',password:'fake-app-password'}]);
+});
+it('a canonical no-op save preserves confirmed receipt, version, and audit history',async()=>{
+ const first=await saveMailSettings(db,owner,input,0);
+ await sendOwnerTest(db,owner,fakeDeliver);
+ const challenge=messages[0].text.match(/[A-F0-9]{12}/)![0];
+ await confirmOwnerTest(db,owner,challenge);
+ const confirmed=await readMailSettings(db,owner);
+ const auditBefore=await db.select().from(auditEvent);
+ const saved=await saveMailSettings(db,owner,{...input,host:'SMTP.EXAMPLE.COM',senderName:' Celestial Charms ',password:''},first.version);
+ expect(saved.version).toBe(confirmed.version);
+ expect(saved.deliveryConfirmedAt).toBe(confirmed.deliveryConfirmedAt);
+ expect(await db.select().from(auditEvent)).toHaveLength(auditBefore.length);
 });
 it('denies non-owner and revoked roles on direct service calls', async () => {
  const other: Actor = { id: owner.id, roles: ['CATALOG_MANAGER'] };

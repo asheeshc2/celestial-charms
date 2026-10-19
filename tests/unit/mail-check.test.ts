@@ -26,6 +26,21 @@ describe('SMTP connection check',()=>{
   await expect(verifySmtp(config,async()=> '93.184.215.14',create)).rejects.toMatchObject({code:'CONFIGURATION',message:expect.not.stringContaining('smtp.example.com'),category});
   expect(close).toHaveBeenCalledOnce();expect(sendMail).not.toHaveBeenCalled();
  });
+ it('requires login even when EHLO omits AUTH instead of treating a connection as verified',async()=>{
+  const commands:string[]=[];
+  const create:typeof import('nodemailer').default.createTransport=vi.fn((options)=>({
+   verify:async()=>{
+    // A no-AUTH greeting used to skip login in Nodemailer's verify path.
+    if(!options.forceAuth)return true;
+    commands.push('AUTH PLAIN');
+    throw {code:'EAUTH',response:'502 AUTH unavailable private-app-password'};
+   },
+   close:vi.fn(),
+  })) as unknown as typeof import('nodemailer').default.createTransport;
+  await expect(verifySmtp(config,async()=> '93.184.215.14',create)).rejects.toMatchObject({category:'AUTH',message:expect.not.stringContaining('private-app-password')});
+  expect(commands).toEqual(['AUTH PLAIN']);
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({forceAuth:true}));
+ });
  it('turns transport construction failures into a safe unknown category',async()=>{
   const create=vi.fn(()=>{throw Error('smtp.example.com private-app-password');});
   await expect(verifySmtp(config,async()=> '93.184.215.14',create)).rejects.toMatchObject({category:'UNKNOWN',message:expect.not.stringContaining('smtp.example.com')});
