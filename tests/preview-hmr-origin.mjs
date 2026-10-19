@@ -12,7 +12,7 @@ function handshake(origin) {
     const socket = connect(Number(target.port), target.hostname);
     socket.setTimeout(8000);
     socket.on('connect', () => socket.write([
-      'GET /_next/webpack-hmr HTTP/1.1',
+      'GET /_next/hmr HTTP/1.1',
       `Host: ${target.host}`,
       `Origin: ${origin}`,
       'Connection: Upgrade',
@@ -31,7 +31,9 @@ function handshake(origin) {
   });
 }
 
+console.log('Probing approved loopback origin');
 const accepted = await handshake(target.origin);
+console.log('Probing disallowed hostname');
 const rejected = await handshake('http://untrusted.example:3102');
 console.log(`Browser-style loopback WS: ${accepted}; wrong-origin WS: ${rejected}`);
 assert.match(accepted, /^HTTP\/1\.1 101 /, '127.0.0.1 HMR origin must upgrade');
