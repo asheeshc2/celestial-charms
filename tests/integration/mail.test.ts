@@ -96,7 +96,11 @@ it('normally bootstrapped unverified OWNER gains mailbox verification only by co
  await expect(confirmOwnerTest(db,owner,challenge!)).rejects.toMatchObject({code:'VALIDATION'});
  await expect(sendOwnerTest(db,owner,fakeDeliver)).rejects.toMatchObject({code:'RATE_LIMITED'});
  const old = await readMailSettings(db,owner);
- await saveMailSettings(db,owner,{...input,password:''},old.version);
+ const unchanged = await saveMailSettings(db,owner,{...input,password:''},old.version);
+ expect(unchanged.version).toBe(old.version);
+ expect(unchanged.deliveryConfirmedAt).toBe(old.deliveryConfirmedAt);
+ const changed = await saveMailSettings(db,owner,{...input,senderName:'Updated sender',password:''},old.version);
+ expect(changed.version).toBe(old.version+1);
  expect((await readMailSettings(db,owner)).deliveryConfirmedAt).toBeNull();
 });
 it('fails closed for missing key, unconfirmed mail and account mail without independent release gate', async () => {
