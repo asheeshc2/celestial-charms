@@ -4,6 +4,10 @@ import { assertCaptureTarget } from './scripts/capture-target';
 const captureSmtp = process.env.NODE_ENV === 'development' && process.env.PLAYWRIGHT_CAPTURE_SMTP === 'true';
 if (captureSmtp) assertCaptureTarget();
 const config: NextConfig = {
+  // Only this isolated loopback preview needs a dev-server HMR hostname exception.
+  ...(process.env.NODE_ENV === 'development' && process.env.APP_URL === 'http://127.0.0.1:3102'
+    ? { allowedDevOrigins: ['127.0.0.1'] }
+    : {}),
   poweredByHeader: false,
   agentRules: false,
   async headers() {
