@@ -25,7 +25,7 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
  await assertNoSymlinkComponents(root);
  await assertNoSymlinkComponents(join(root,'media'));
  const manifest=JSON.parse((await readRegularNoFollow(manifestPath)).toString()) as BackupManifest;
- if(manifest.format!=='cc-logical-v1'||typeof manifest.sourceServerUuid!=='string'||! /^[0-9a-f-]{36}$/.test(manifest.sourceServerUuid)||!Array.isArray(manifest.tables)||!manifest.tables.length||!Array.isArray(manifest.files))throw new Error('Invalid backup source identity or format.');
+ if(!['cc-logical-v1','cc-logical-v2'].includes(manifest.format)||typeof manifest.sourceServerUuid!=='string'||! /^[0-9a-f-]{36}$/.test(manifest.sourceServerUuid)||!Array.isArray(manifest.tables)||!manifest.tables.length||!Array.isArray(manifest.files))throw new Error('Invalid backup source identity or format.');
  const dbBytes=await readRegularNoFollow(join(root,'database.json'));
  if(digest(dbBytes)!==manifest.databaseSha256)throw new Error('Database checksum mismatch.');
  const tables=JSON.parse(dbBytes.toString()) as BackupManifest['tables'];
@@ -50,14 +50,51 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
  }
  const mediaExisting=await lstat(media).catch((error:NodeJS.ErrnoException)=>{if(error.code==='ENOENT')return null;throw error;});
  if(mediaExisting&&(!mediaExisting.isDirectory()||mediaExisting.isSymbolicLink()||(await readdir(media)).length))throw new Error('Media target must be absent or empty.');
+ const names=new Set(tables.map(table=>table.name));
+ if(names.size!==tables.length||tables.some(table=>! /^[A-Za-z0-9_]+$/.test(table.name)||typeof table.ddl!=='string'||!table.ddl.startsWith('CREATE TABLE `'+table.name+'`')||!Array.isArray(table.rows)))throw new Error('Unsafe table definition.');
+ // Decode and validate every row before the first CREATE DATABASE. Legacy JSON
+ // null has two possible meanings and cannot be restored without evidence.
+ const prepared=new Map<string,{keys:string[];values:unknown[]}[]>();
+ for(const table of tables){
+  const columns=new Map([...table.ddl.matchAll(/^[ \t]*`([A-Za-z0-9_]+)`[ \t]+([A-Za-z0-9_]+)/gm)].map(([,column,type])=>[column,type.toLowerCase()]));
+  const declared=[...table.ddl.matchAll(/^[ \t]*`([^`]+)`[ \t]+/gm)];
+  if(!columns.size||columns.size!==declared.length)throw new Error('Unsupported table columns.');
+  prepared.set(table.name,table.rows.map(row=>{
+   if(!row||typeof row!=='object'||Array.isArray(row)||Object.getPrototypeOf(row)!==Object.prototype)throw new Error('Invalid backup row.');
+   const keys=Object.keys(row);if(!keys.length||keys.some(key=>!columns.has(key)))throw new Error('Invalid backup row columns.');
+   const values=keys.map(key=>{
+    const value=row[key];
+    if(columns.get(key)==='json'){
+     if(manifest.format==='cc-logical-v1'){
+      if(value===null)throw new Error('Ambiguous legacy JSON null; source evidence required before restore.');
+      return JSON.stringify(value);
+     }
+     if(value===null)return null;
+     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||!Object.hasOwn(value,'__cc_json_document__'))throw new Error('Invalid encoded JSON value.');
+     return JSON.stringify((value as {__cc_json_document__:unknown}).__cc_json_document__);
+    }
+    if(value&&typeof value==='object'){
+     if(!Array.isArray(value)&&Object.keys(value).length===1&&Object.hasOwn(value,'__buffer')&&typeof (value as {__buffer:unknown}).__buffer==='string'){
+      const encoded=(value as {__buffer:string}).__buffer;
+      const bytes=Buffer.from(encoded,'base64');
+      if(bytes.toString('base64')!==encoded)throw new Error('Invalid binary backup value.');
+      return bytes;
+     }
+     throw new Error('Invalid non-JSON backup value.');
+    }
+    if(value!==null&&typeof value!=='string'&&typeof value!=='number'&&typeof value!=='boolean')throw new Error('Invalid backup value.');
+    return value;
+   });
+   return {keys,values};
+  }));
+ }
  const conn=await mysql.createConnection({uri:url,multipleStatements:false,timezone:'Z'});
  try{
   const [identity]=await conn.query<RowDataPacket[]>('SELECT @@server_uuid uuid');
   if(!expected.serverUuid||identity[0]?.uuid!==expected.serverUuid||identity[0]?.uuid===manifest.sourceServerUuid)configurationError();
   const [existing]=await conn.query<RowDataPacket[]>('SELECT schema_name FROM information_schema.schemata WHERE schema_name=?',[targetDatabase]);
   if(existing.length)throw new Error('Restore target already exists; overwrite prohibited.');
-  const names=new Set(tables.map(table=>table.name));
-  if(names.size!==tables.length||tables.some(table=>! /^[A-Za-z0-9_]+$/.test(table.name)||!table.ddl.startsWith('CREATE TABLE `'+table.name+'`')))throw new Error('Unsafe table definition.');
+
   // Parent tables first; never disable foreign key checks to force invalid data through.
   const dependencies=new Map<string,Set<string>>(tables.map(table=>[table.name,new Set([...table.ddl.matchAll(/REFERENCES `([A-Za-z0-9_]+)`/g)].map(match=>match[1]).filter(name=>name!==table.name&&names.has(name)))]));
   const ordered:string[]=[];
@@ -65,22 +102,7 @@ export async function restoreFrom(manifestPath:string,options:{targetDatabase:st
   await conn.query('CREATE DATABASE '+identifier(targetDatabase)+' CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_as_cs');
   await conn.query('USE '+identifier(targetDatabase));
   for(const name of ordered){const table=tables.find(row=>row.name===name)!;
-   // SHOW CREATE TABLE lists each column at the start of its own line; use its type,
-   // not the runtime shape (JSON objects can resemble encoded binary values).
-   const columns=new Map([...table.ddl.matchAll(/^[ \t]*`([A-Za-z0-9_]+)`[ \t]+([A-Za-z0-9_]+)/gm)].map(([,column,type])=>[column,type.toLowerCase()]));
-   if(!columns.size)throw new Error('Invalid table columns.');
-   await conn.query(table.ddl);for(const row of table.rows){
-    if(!row||typeof row!=='object'||Array.isArray(row)||Object.getPrototypeOf(row)!==Object.prototype)throw new Error('Invalid backup row.');
-    const keys=Object.keys(row);if(!keys.length||keys.some(key=>!columns.has(key)))throw new Error('Invalid backup row columns.');
-    const values=keys.map(key=>{
-     const value=row[key];
-     if(columns.get(key)==='json')return value===null?null:JSON.stringify(value);
-     if(value&&typeof value==='object'){
-      if(!Array.isArray(value)&&Object.keys(value).length===1&&Object.hasOwn(value,'__buffer')&&typeof (value as {__buffer:unknown}).__buffer==='string')return Buffer.from((value as {__buffer:string}).__buffer,'base64');
-      throw new Error('Invalid non-JSON backup value.');
-     }
-     return value;
-    });
+   await conn.query(table.ddl);for(const {keys,values} of prepared.get(name)!){
     await conn.query('INSERT INTO '+identifier(name)+' ('+keys.map(identifier).join(',')+') VALUES ('+keys.map(()=>'?').join(',')+')',values);
    }}
   // Verify counts before copying media. A failed restore leaves an isolated schema for diagnosis.

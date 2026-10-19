@@ -8,7 +8,7 @@ import {publishedKeyPattern} from '../src/modules/media/storage';
 import {assertReferencedMedia} from './media-integrity';
 import {assertNoSymlinkComponents,readRegularNoFollow} from './safe-backup-path';
 
-export type BackupManifest={format:'cc-logical-v1';source:string;sourceServerUuid:string;tables:{name:string;ddl:string;rows:Record<string,unknown>[];count:number}[];files:{name:string;sha256:string;bytes:number}[];databaseSha256:string};
+export type BackupManifest={format:'cc-logical-v1'|'cc-logical-v2';source:string;sourceServerUuid:string;tables:{name:string;ddl:string;rows:Record<string,unknown>[];count:number}[];files:{name:string;sha256:string;bytes:number}[];databaseSha256:string};
 const digest=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 /** Offline/frozen-write logical snapshot. Never points at or modifies a target database. */
 export async function backupTo(outputDir:string,options?:{db:AppDb;mediaRoot:string}):Promise<{manifestPath:string}>{
@@ -32,9 +32,12 @@ export async function backupTo(outputDir:string,options?:{db:AppDb;mediaRoot:str
   if(!listed.length||listed.some(row=>row.storage_engine!=='InnoDB'||! /^[A-Za-z0-9_]+$/.test(row.name)))throw new Error('Backup requires InnoDB tables.');
   for(const {name} of listed){
    const [create]=await conn.query<RowDataPacket[]>('SHOW CREATE TABLE `'+name+'`');
-   const [rows]=await conn.query<RowDataPacket[]>({sql:'SELECT * FROM `'+name+'`',dateStrings:true});
+   // Preserve the wire distinction: JSON document `null` is text "null";
+   // SQL NULL has no text. mysql2's default JSON.parse erases it.
+   const [rows]=await conn.query<RowDataPacket[]>({sql:'SELECT * FROM `'+name+'`',dateStrings:true,typeCast:(field,next)=>field.type==='JSON'?field.string('utf8'):next()});
    const ddl=create[0]['Create Table'] as string;
-   tables.push({name,ddl,rows:rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Buffer.isBuffer(value)?{__buffer:value.toString('base64')}:value]))),count:rows.length});
+   const jsonColumns=new Set([...ddl.matchAll(/^[ \t]*`([A-Za-z0-9_]+)`[ \t]+json\b/gmi)].map(match=>match[1]));
+   tables.push({name,ddl,rows:rows.map(row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,jsonColumns.has(key)?(value===null?null:{__cc_json_document__:JSON.parse(value as string)}):Buffer.isBuffer(value)?{__buffer:value.toString('base64')}:value]))),count:rows.length});
   }
   await conn.query('COMMIT');
  }catch(error){await conn.query('ROLLBACK');throw error;}finally{conn.release();if(!options)await db.$client.end();}
@@ -52,7 +55,7 @@ export async function backupTo(outputDir:string,options?:{db:AppDb;mediaRoot:str
  assertReferencedMedia(tables,files);
  const database=Buffer.from(JSON.stringify(tables));
  await writeFile(join(root,'database.json'),database,{flag:'wx',mode:0o600});
- const manifest:BackupManifest={format:'cc-logical-v1',source,sourceServerUuid,tables:tables.map(({name,ddl,count})=>({name,ddl,count,rows:[]})),files,databaseSha256:digest(database)};
+ const manifest:BackupManifest={format:'cc-logical-v2',source,sourceServerUuid,tables:tables.map(({name,ddl,count})=>({name,ddl,count,rows:[]})),files,databaseSha256:digest(database)};
  const manifestPath=join(root,'manifest.json');
  await writeFile(manifestPath,JSON.stringify(manifest,null,2),{flag:'wx',mode:0o600});
  return {manifestPath};
