@@ -78,6 +78,30 @@ test('published mixed options and two real synthetic images render at three widt
   await page.goto('/shop?maxPriceMinor=100&availability=available');await expect(page.getByText(/No pieces match/i)).toBeVisible();
  }finally{await cleanup();}
 });
+test('product request controls have touch targets, wrap at 320px and keep feedback below',async({page})=>{
+ const item=await seedCatalog(db,{status:'PUBLISHED',priceMinor:900,quantity:3});
+ const sourced=randomUUID();await db.insert(productVariant).values({id:sourced,productId:item.productId,name:'Sourced option',sku:`SYN-${sourced}`,mode:'SOURCED_ON_REQUEST',priceMinor:500,position:1});
+ for(const width of [320,390,768,1280]){
+  await page.setViewportSize({width,height:850});await page.goto(`/products/${item.slug}`);
+  for(const [name,label] of [['Synthetic variant','Add to cart'],['Sourced option','Add to request cart']] as const){
+   const option=page.locator('.variant').filter({has:page.getByText(name,{exact:true})});
+   const add=option.getByRole('button',{name:label}),view=option.getByRole('link',{name:'View cart'});
+   for(const control of [add,view]){
+    await expect(control).toBeVisible();
+    const size=await control.boundingBox();expect(size!.height).toBeGreaterThanOrEqual(44);
+    expect(size!.x).toBeGreaterThanOrEqual(0);expect(size!.x+size!.width).toBeLessThanOrEqual(width);
+    expect(await control.evaluate(node=>parseFloat(getComputedStyle(node).minHeight))).toBeGreaterThanOrEqual(44);
+   }
+   expect(await add.evaluate(node=>({background:getComputedStyle(node).backgroundColor,color:getComputedStyle(node).color}))).toEqual({background:'rgb(20, 44, 37)',color:'rgb(243, 238, 227)'});
+   expect(await view.evaluate(node=>({background:getComputedStyle(node).backgroundColor,color:getComputedStyle(node).color}))).toEqual({background:'rgb(243, 238, 227)',color:'rgb(20, 44, 37)'});
+   if(width===320){const addBox=(await add.boundingBox())!,viewBox=(await view.boundingBox())!;expect(viewBox.y).toBeGreaterThanOrEqual(addBox.y+addBox.height);}
+   await add.click();await expect(option.getByRole('status')).toHaveText('Added to cart.');
+   const statusBox=(await option.getByRole('status').boundingBox())!;
+   for(const control of [add,view]){const box=(await control.boundingBox())!;expect(statusBox.y).toBeGreaterThanOrEqual(box.y+box.height);}
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ }
+});
 test('rupee filter, published taxonomy metadata and terminal page links are safe',async({page})=>{
  const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:12550});
  const cat=randomUUID();await db.insert(category).values({id:cat,name:'Synthetic category',slug:'synthetic-category',description:'Synthetic category description',status:'PUBLISHED'});await db.insert(productCategory).values({productId:a.productId,categoryId:cat});

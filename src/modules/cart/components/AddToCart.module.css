@@ -1,0 +1,9 @@
+.request { min-width: 0; margin-block: 16px; }
+.actions { display: flex; flex-wrap: wrap; align-items: stretch; gap: 12px; }
+.actions button,.actions a { display: inline-flex; align-items: center; justify-content: center; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px 16px; border: 1px solid var(--forest); border-radius: 2px; background: var(--forest); color: var(--ivory); text-align: center; text-decoration: none; overflow-wrap: anywhere; }
+.actions a { background: var(--ivory); color: var(--forest); }
+.feedback { display: block; margin: 10px 0 0; color: var(--forest); overflow-wrap: anywhere; }
+.feedback:empty { margin: 0; }
+@media(max-width: 360px) {
+ .actions button,.actions a { flex-basis: 100%; }
+}

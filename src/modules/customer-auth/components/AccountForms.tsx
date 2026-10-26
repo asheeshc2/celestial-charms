@@ -13,14 +13,14 @@ export function AccountForms({registration}:{registration:boolean}){
  const [feedback,setFeedback]=useState<{action:Action;text:string}|null>(null);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[name,setName]=useState('');
  const [registrationEmail,setRegistrationEmail]=useState(''),[registrationPassword,setRegistrationPassword]=useState(''),[recoveryEmail,setRecoveryEmail]=useState('');
- const [signedIn,setSignedIn]=useState(false),[checkingSession,setCheckingSession]=useState(true),[sessionError,setSessionError]=useState(false);
+ const [signedIn,setSignedIn]=useState(false),[checkingSession,setCheckingSession]=useState(true),[sessionError,setSessionError]=useState<'unavailable'|'transient'|null>(null);
  const [busy,setBusy]=useState(false);
  useEffect(()=>{
   let active=true;
   fetch('/api/customer-auth/get-session',{credentials:'same-origin',cache:'no-store'})
-   .then(response=>{if(!response.ok)throw new Error('Session check failed');return response.json();})
+   .then(response=>{if(response.status===404){if(active)setSessionError('unavailable');return null;}if(!response.ok)throw new Error('Session check failed');return response.json();})
    .then(session=>{if(active)setSignedIn(Boolean(session?.user?.id));})
-   .catch(()=>{if(active)setSessionError(true);})
+   .catch(()=>{if(active)setSessionError('transient');})
    .finally(()=>{if(active)setCheckingSession(false);});
   return ()=>{active=false;};
  },[]);
@@ -28,7 +28,7 @@ export function AccountForms({registration}:{registration:boolean}){
  async function run(event:FormEvent,action:'sign-in/email'|'sign-up/email'|'request-password-reset'){
   event.preventDefault();if(busy)return;
   const body:Record<string,string>=action==='sign-up/email'?{email:registrationEmail,password:registrationPassword,name}:action==='request-password-reset'?{email:recoveryEmail}:{email,password};
-  setBusy(true);setSessionError(false);
+  setBusy(true);setSessionError(null);
   setFeedback({action,text:action==='sign-in/email'?'Signing in…':action==='sign-up/email'?'Creating account…':'Requesting a recovery link…'});
   try{
    const ok=await submit(action,body);
@@ -37,7 +37,7 @@ export function AccountForms({registration}:{registration:boolean}){
     else setFeedback({action,text:'Check your email and password, and verify your address first.'});
    }else{
     if(action==='sign-up/email'&&ok)setRegistrationPassword('');
-    setFeedback({action,text:action==='request-password-reset'||ok?'If this address is eligible, check your email.':'Account registration is unavailable.'});
+    setFeedback({action,text:ok?'If this address is eligible, check your email.':action==='request-password-reset'?'Could not request a recovery link right now. Please try again later.':'Account registration is unavailable.'});
    }
   }catch{setFeedback({action,text:'Could not complete this request. Please try again.'});}
   finally{setBusy(false);}
@@ -52,8 +52,11 @@ export function AccountForms({registration}:{registration:boolean}){
  }
  return <div className={`container ${styles.shell}`}>
   <div className={styles.intro}><span className="eyebrow">Your little universe</span><h1>Your account</h1><p>Account access is separate from the staff panel. Shopping and guest requests remain available.</p></div>
-  {checkingSession?<p className={styles.feedback} role="status">Checking your session…</p>:<>
-   {sessionError&&<p className={styles.feedback} role="status">Could not check your session. You can try signing in below.</p>}
+  {checkingSession?<p className={styles.feedback} role="status">Checking your session…</p>:sessionError==='unavailable'?<section className={styles.card} aria-label="Account access unavailable">
+   <h2>Account access unavailable</h2><p className={styles.feedback} role="status">Customer accounts are unavailable right now. You can still browse and send a guest request.</p>
+   <Link className={styles.back} href="/shop">Continue shopping</Link>
+  </section>:<>
+   {sessionError==='transient'&&<p className={styles.feedback} role="status">Could not check your session. You can try signing in below.</p>}
    {status('sign-out')}
    {signedIn?<section className={styles.card} aria-label="Account overview">
     {status('sign-in/email')}<h2>Welcome back</h2>

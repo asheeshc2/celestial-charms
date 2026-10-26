@@ -135,12 +135,31 @@ it('submits only the 12-character code and keeps controls blocked until receipt 
  await waitFor(()=>expect(screen.getByText(/Receipt confirmed at/)).toBeTruthy());
  expect(code.value).toBe('');
 });
-it('does not describe a newer unconfirmed configuration as receipt-confirmed after reloading',async()=>{
- vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({data:{confirmed:true}})}).mockResolvedValueOnce({ok:true,json:async()=>({data:{...initial,version:3,hasPassword:true,deliveryConfirmedAt:null}})}));
+it.each(['Save SMTP settings','Test SMTP'])('reconciles a newer sender after receipt reload so %s cannot overwrite it',async action=>{
+ const current={...initial,version:3,hasPassword:true,senderName:'New sender from another tab',senderAddress:'updated@example.com',deliveryConfirmedAt:null};
+ const requests:{url:string;method:string;body?:Record<string,unknown>}[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(url:string,init?:RequestInit)=>{
+  requests.push({url,method:init?.method??'GET',body:init?.body?JSON.parse(String(init.body)):undefined});
+  if(url==='/api/admin/mail/confirm')return {ok:true,json:async()=>({data:{confirmed:true}})};
+  if(url==='/api/admin/mail')return {ok:true,json:async()=>({data:current})};
+  if(url==='/api/admin/mail/check')return {ok:true,json:async()=>({data:{verified:true}})};
+  throw Error('unexpected endpoint');
+ }));
  render(React.createElement(MailSettingsForm,{initial:{...initial,version:2,hasPassword:true}}));
  fireEvent.change(screen.getByLabelText('12-character confirmation code'),{target:{value:'ABCDEFGHIJKL'}});
  fireEvent.click(screen.getByRole('button',{name:'Confirm receipt'}));
- await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/configuration.*changed.*refresh/i));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/configuration.*changed/i));
  expect(screen.getByText('Delivery not confirmed.')).toBeTruthy();
  expect(screen.getByRole('status').textContent).not.toMatch(/^Receipt confirmed\./);
+ expect((screen.getByLabelText('Sender display name') as HTMLInputElement).value).toBe('New sender from another tab');
+ expect((screen.getByLabelText('Sender address') as HTMLInputElement).value).toBe('updated@example.com');
+ expect(screen.queryByText(/save.*edits.*before/i)).toBeNull();
+ expect(screen.getByRole('status').textContent).toMatch(/latest saved settings.*shown/i);
+ fireEvent.click(screen.getByRole('button',{name:action}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(action==='Test SMTP'?/connection.*verified/i:/settings saved/i));
+ expect(requests.slice(2)).toEqual(action==='Test SMTP'?[
+  {url:'/api/admin/mail/check',method:'POST',body:{expectedVersion:3}},
+ ]:[
+  {url:'/api/admin/mail',method:'POST',body:{host:'smtp.example.com',port:587,tlsMode:'starttls',username:'operator',senderAddress:'updated@example.com',senderName:'New sender from another tab',password:'',removePassword:false,expectedVersion:3}},
+ ]);
 });

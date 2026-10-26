@@ -5,14 +5,15 @@ let db:AppDb;
 test.beforeAll(async()=>{db=await getTestDb();});
 test.beforeEach(async()=>{await resetTestDatabase(db);});
 test.afterAll(async()=>{await db.$client.end();});
-test('account UI shows disabled signup and direct signup cannot create account',async({page})=>{
+test('closed account UI offers guest shopping and direct signup cannot create account',async({page})=>{
  await page.goto('/account');
  await expect(page.getByRole('heading',{name:'Your account'})).toBeVisible();
- await expect(page.getByText('Registration is not available yet.')).toBeVisible();
+ await expect(page.getByRole('status')).toContainText('Customer accounts are unavailable');
+ await expect(page.getByRole('status')).toContainText('guest request');
+ await expect(page.getByRole('link',{name:'Continue shopping'})).toHaveAttribute('href','/shop');
  await expect(page.getByRole('button',{name:'Create account'})).toHaveCount(0);
- await expect(page.getByRole('link',{name:'Forgot your password?'})).toBeVisible();
- await page.getByRole('link',{name:'Forgot your password?'}).click();
- await expect(page.getByRole('form',{name:'Request a recovery link'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Sign in'})).toHaveCount(0);
+ await expect(page.getByRole('form',{name:'Request a recovery link'})).toHaveCount(0);
  const res=await page.request.post('/api/customer-auth/sign-up/email',{headers:{origin:'http://127.0.0.1:3101'},data:{name:'Synthetic',email:'synthetic@example.invalid',password:'very-long-synthetic-password'}});
  expect(res.status()).toBe(404);
 });

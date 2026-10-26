@@ -36,8 +36,8 @@ export function MailSettingsForm({initial}:{initial:MailSettingsPublic}){
     const refreshed=await fetch('/api/admin/mail',{cache:'no-store'});
     if(!refreshed.ok){setStatus('Receipt confirmation succeeded, but the latest settings could not be loaded. Refresh this page to see current delivery status. Signup remains disabled.');return;}
     const current=(await refreshed.json()).data as MailSettingsPublic;
-    setSettings(current);
-    setStatus(current.version===settings.version&&current.deliveryConfirmedAt?'Receipt confirmed. Signup remains disabled.':'The saved configuration or delivery status changed after receipt confirmation. Refresh this page to review current status. Signup remains disabled.');
+    applySaved(current);
+    setStatus(current.version===settings.version&&current.deliveryConfirmedAt?'Receipt confirmed. Signup remains disabled.':'The saved configuration or delivery status changed after receipt confirmation. The latest saved settings are now shown; review them before continuing. Signup remains disabled.');
    }
   }catch{setStatus(confirmed?'Receipt confirmation succeeded, but the latest settings could not be loaded. Refresh this page to see current delivery status. Signup remains disabled.':area==='test'?sendFailure:'Mail action failed. Please try again.');}
   finally{setBusy(false);}

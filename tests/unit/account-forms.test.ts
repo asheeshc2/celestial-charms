@@ -22,6 +22,49 @@ it('announces session loading instead of presenting a blank account area',async(
  expect(screen.getByText(/Registration is not available yet/)).toBeTruthy();
 });
 
+it.each([false,true])('uses the session 404 to show unavailable accounts and guest shopping (registration=%s)',async registration=>{
+ const fetchMock=vi.fn().mockResolvedValue({ok:false,status:404,json:async()=>({error:{code:'NOT_FOUND',message:'Not found'}})});
+ vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(AccountForms,{registration}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/accounts.*unavailable/i));
+ expect(screen.getByRole('status').textContent).toMatch(/browse.*guest request/i);
+ expect(screen.getByRole('link',{name:'Continue shopping'}).getAttribute('href')).toBe('/shop');
+ expect(screen.queryByRole('button',{name:'Sign in'})).toBeNull();
+ expect(screen.queryByRole('button',{name:'Send recovery link'})).toBeNull();
+ expect(screen.queryByRole('form',{name:'Create an account'})).toBeNull();
+ expect(screen.queryByText(/try signing in/i)).toBeNull();
+ expect(fetchMock).toHaveBeenCalledOnce();
+});
+
+it.each(['HTTP 503','network'] as const)('treats a session %s failure as transient without forbidding sign-in',async failure=>{
+ const fetchMock=vi.fn();
+ if(failure==='network')fetchMock.mockRejectedValueOnce(new Error('offline'));
+ else fetchMock.mockResolvedValueOnce({ok:false,status:503});
+ fetchMock.mockResolvedValueOnce({ok:true,status:200});
+ vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(AccountForms,{registration:false}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/could not check your session.*try signing in/i));
+ expect(screen.queryByText(/accounts.*unavailable/i)).toBeNull();
+ const form=screen.getByRole('form',{name:'Sign in'});
+ fireEvent.change(within(form).getByLabelText('Email'),{target:{value:'customer@example.invalid'}});
+ fireEvent.change(within(form).getByLabelText('Password'),{target:{value:'synthetic-password-long'}});
+ fireEvent.submit(form);
+ await screen.findByRole('region',{name:'Account overview'});
+ expect(screen.getByRole('status').textContent).toBe('Signed in.');
+});
+
+it('allows sign-in after an anonymous session response even when registration is false',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(anonymous).mockResolvedValueOnce({ok:true,status:200}));
+ render(React.createElement(AccountForms,{registration:false}));
+ const form=await screen.findByRole('form',{name:'Sign in'});
+ expect(screen.queryByRole('form',{name:'Create an account'})).toBeNull();
+ fireEvent.change(within(form).getByLabelText('Email'),{target:{value:'customer@example.invalid'}});
+ fireEvent.change(within(form).getByLabelText('Password'),{target:{value:'synthetic-password-long'}});
+ fireEvent.submit(form);
+ await screen.findByRole('region',{name:'Account overview'});
+ expect(screen.getByRole('status').textContent).toBe('Signed in.');
+});
+
 it('groups account fields with safe POST fallbacks and password guidance',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(anonymous));
  render(React.createElement(AccountForms,{registration:true}));
@@ -61,6 +104,32 @@ it('shows pending feedback, prevents duplicate sign-in and retains typed values 
  expect(password.matches(':disabled')).toBe(false);
  expect(fetchMock.mock.calls[1][0]).toBe('/api/customer-auth/sign-in/email');
  expect(fetchMock.mock.calls[1][1]).toMatchObject({method:'POST',body:JSON.stringify({email:'customer@example.invalid',password:'synthetic-password-long'})});
+});
+
+it.each([404,429,503])('reports recovery HTTP %s as a neutral retry failure and keeps the email',async status=>{
+ const fetchMock=vi.fn().mockResolvedValueOnce(anonymous).mockResolvedValueOnce({ok:false,status});
+ vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(AccountForms,{registration:false}));
+ const form=await screen.findByRole('form',{name:'Request a recovery link'});
+ const email=within(form).getByLabelText('Email') as HTMLInputElement;
+ fireEvent.change(email,{target:{value:'customer@example.invalid'}});
+ fireEvent.submit(form);
+ await waitFor(()=>expect(within(form).getByRole('status').textContent).toMatch(/could not.*try again/i));
+ expect(within(form).getByRole('status').textContent).not.toMatch(/check your email|not found|no account|registered/i);
+ expect(email.value).toBe('customer@example.invalid');
+ expect(email.matches(':disabled')).toBe(false);
+ expect(fetchMock.mock.calls[1]).toEqual(['/api/customer-auth/request-password-reset',expect.objectContaining({method:'POST',body:JSON.stringify({email:'customer@example.invalid'})})]);
+});
+
+it.each(['customer@example.invalid','unknown@example.invalid'])('keeps accepted recovery non-enumerating for %s',async address=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce(anonymous).mockResolvedValueOnce({ok:true,status:200}));
+ render(React.createElement(AccountForms,{registration:false}));
+ const form=await screen.findByRole('form',{name:'Request a recovery link'});
+ const email=within(form).getByLabelText('Email') as HTMLInputElement;
+ fireEvent.change(email,{target:{value:address}});
+ fireEvent.submit(form);
+ await waitFor(()=>expect(within(form).getByRole('status').textContent).toBe('If this address is eligible, check your email.'));
+ expect(email.value).toBe(address);
 });
 
 it('handles a network failure locally without erasing recovery input',async()=>{
