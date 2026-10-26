@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import type { MailInput } from './validation';
 import { resolvePublicSmtp } from './validation';
+import { readSmtpClientHostname } from './client-hostname';
 import { ServiceError } from '../../lib/errors';
 export type DeliveryConfig = Omit<MailInput,'removePassword'>;
 export type SmtpCheckCategory = 'DNS'|'CONNECT'|'TLS'|'AUTH'|'UNKNOWN';
@@ -17,6 +18,7 @@ function checkCategory(error:unknown):SmtpCheckCategory {
 }
 export function smtpOptions(config: DeliveryConfig, pinnedAddress: string) {
  return {
+  name: readSmtpClientHostname(process.env),
   host: pinnedAddress, port: config.port, secure: config.port === 465,
   requireTLS: config.port === 587, opportunisticTLS: false,
   auth: { user: config.username, pass: config.password },
