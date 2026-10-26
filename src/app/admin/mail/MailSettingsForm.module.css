@@ -1,0 +1,28 @@
+.workflow { display: grid; gap: 24px; margin-top: 28px; }
+.workflow .step { margin: 0; padding: 24px; border: 1px solid var(--line); border-top: 3px solid var(--gold); background: #faf7ef; min-width: 0; }
+.workflow .step h2 { margin-bottom: 12px; }
+.workflow .settingsForm { max-width: none; margin: 20px 0 0; }
+.workflow .fields { border: 0; padding: 0; margin: 0; min-width: 0; gap: 18px; }
+.grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 24px; }
+.grid label { min-width: 0; font-weight: bold; font-size: .86rem; }
+.grid input,.grid select,.codeField input { width: 100%; min-width: 0; background: var(--ivory); }
+.workflow .helper { margin: 0; color: var(--muted); font-size: .85rem; font-weight: normal; }
+.workflow .remove { padding: 12px; background: #f0e7df; font-size: .85rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.workflow .secondary { background: transparent; color: var(--forest); }
+.deliveryGrid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 24px; align-items: start; }
+.deliveryGrid .step { display: grid; gap: 16px; }
+.deliveryGrid .step > p,.deliveryGrid .step h2 { margin: 0; }
+.deliveryGrid button { justify-self: start; }
+.codeField { display: grid; gap: 8px; }
+.codeField label { font-weight: bold; font-size: .86rem; }
+.codeField input { letter-spacing: .12em; }
+.workflow .readiness { font-size: .85rem; color: var(--muted); margin: 18px 0 0; overflow-wrap: anywhere; }
+.workflow .feedback { background: #e9e3d6; border-left: 3px solid var(--gold); padding: 14px; margin: 16px 0 0; overflow-wrap: anywhere; }
+.warning { color: var(--burgundy); font-size: .85rem; font-weight: bold; }
+@media(max-width: 720px) {
+ .grid,.deliveryGrid { grid-template-columns: minmax(0,1fr); }
+ .workflow .step { padding: 20px 16px; }
+ .actions { flex-direction: column; }
+ .deliveryGrid button { justify-self: stretch; }
+}

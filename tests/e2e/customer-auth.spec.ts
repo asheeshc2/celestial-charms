@@ -10,7 +10,9 @@ test('account UI shows disabled signup and direct signup cannot create account',
  await expect(page.getByRole('heading',{name:'Your account'})).toBeVisible();
  await expect(page.getByText('Registration is not available yet.')).toBeVisible();
  await expect(page.getByRole('button',{name:'Create account'})).toHaveCount(0);
- await expect(page.getByRole('link',{name:'Reset password'})).toBeVisible();
+ await expect(page.getByRole('link',{name:'Forgot your password?'})).toBeVisible();
+ await page.getByRole('link',{name:'Forgot your password?'}).click();
+ await expect(page.getByRole('form',{name:'Request a recovery link'})).toBeVisible();
  const res=await page.request.post('/api/customer-auth/sign-up/email',{headers:{origin:'http://127.0.0.1:3101'},data:{name:'Synthetic',email:'synthetic@example.invalid',password:'very-long-synthetic-password'}});
  expect(res.status()).toBe(404);
 });

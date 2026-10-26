@@ -93,8 +93,19 @@ test('rupee filter, published taxonomy metadata and terminal page links are safe
 });
 test('mobile navigation, keyboard filters and gallery have reachable focus',async({page})=>{
  await seedCatalog(db,{status:'PUBLISHED'});await page.setViewportSize({width:390,height:850});await page.goto('/');
- await page.getByRole('button',{name:'Open navigation'}).click();await page.getByRole('link',{name:'Shop',exact:true}).last().click();
+ const menu=page.getByRole('button',{name:'Open navigation'});
+ await menu.click();await expect(page.getByRole('button',{name:'Close navigation'})).toHaveAttribute('aria-expanded','true');
+ await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop',exact:true}).focus();
+ await page.keyboard.press('Escape');await expect(menu).toBeFocused();await expect(menu).toHaveAttribute('aria-expanded','false');
+ await menu.click();await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop',exact:true}).click();
+ await expect(page.getByLabel('Search pieces')).toBeHidden();
+ const filters=page.getByRole('button',{name:/Show filters/});await expect(filters).toHaveAttribute('aria-expanded','false');await filters.click();
  await page.getByLabel('Search pieces').fill('Synthetic');await page.getByRole('button',{name:'Apply filters'}).click();
  await expect(page.getByRole('link',{name:/Synthetic test product/})).toBeVisible();
+ await expect(page.getByText(/Active filters:/)).toContainText('Synthetic');
+ await expect(page.getByLabel('Search pieces')).toBeHidden();
+ await page.getByRole('button',{name:/Show filters/}).click();await expect(page.getByLabel('Search pieces')).toHaveValue('Synthetic');
+ await page.getByRole('button',{name:/Hide filters/}).click();
+ await page.setViewportSize({width:1280,height:850});await expect(page.getByLabel('Search pieces')).toBeVisible();
  await page.keyboard.press('Tab');expect(await page.evaluate(()=>document.activeElement?.tagName)).not.toBe('BODY');
 });

@@ -1,1 +1,47 @@
- .cc-admin {max-width:68rem;margin:auto;padding:1.5rem;} .cc-admin header {display:flex;justify-content:space-between;gap:1rem;border-bottom:1px solid #62685c;padding-bottom:1rem;} .cc-admin header a {font-family:Georgia,serif;font-size:1.4rem;} .cc-admin main {padding:2rem 0;} .cc-admin h1,.cc-admin h2 {font-family:Georgia,serif;color:#142c25;} .cc-admin a {color:#142c25;} .cc-admin form {display:grid;gap:.8rem;max-width:30rem;margin:1rem 0;} .cc-admin input,.cc-admin select,.cc-admin button {font:inherit;min-height:2.75rem;padding:.6rem;border:1px solid #62685c;border-radius:.2rem;} .cc-admin button {background:#142c25;color:#f3eee3;cursor:pointer;} .cc-admin button:disabled {opacity:.65;cursor:wait;} .cc-admin :focus-visible {outline:3px solid #653240;outline-offset:3px;} .cc-admin [role=alert] {color:#653240;} .cc-admin nav ul {display:flex;flex-wrap:wrap;gap:1rem;list-style:none;padding:0;} .cc-admin section {margin:2rem 0;border-top:1px solid #cbb782;} .cc-admin .cc-catalog-editor label,.cc-admin main form label{display:grid;gap:.35rem;} .cc-admin textarea{font:inherit;min-height:6rem;padding:.6rem;border:1px solid #62685c;border-radius:.2rem;resize:vertical;} .cc-admin fieldset{border:1px solid #cbb782;padding:1rem;display:grid;gap:.8rem;} .cc-admin fieldset legend{font-family:Georgia,serif;color:#142c25;padding:0 .4rem;} .cc-admin fieldset label:has(input[type=checkbox]){display:flex;align-items:center;gap:.5rem;} .cc-admin fieldset input[type=checkbox]{min-height:auto;width:1.2rem;height:1.2rem;padding:0;accent-color:#142c25;} .cc-admin section[aria-label='Product images']{padding:1rem;background:#f3eee3;border:1px solid #cbb782;} .cc-admin .cc-catalog-editor button{margin:.25rem .5rem .25rem 0;} .cc-admin .cc-login {max-width:32rem;} .cc-admin .cc-staff-entry {padding:1rem 0;border-top:1px solid #cbb782;} @media(max-width:40rem){.cc-admin header{flex-direction:column;}.cc-admin{padding:1rem;}}
+.cc-admin { max-width: 72rem; margin: auto; padding: 1.5rem 2rem; overflow-wrap: anywhere; }
+.cc-admin > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; border-bottom: 1px solid var(--gold); padding-bottom: 1rem; }
+.cc-admin > header a { font: 1.35rem var(--serif); text-decoration: none; }
+.cc-admin > header span { color: var(--muted); font-size: .8rem; }
+.cc-admin main { padding: 2rem 0; }
+.cc-admin h1,.cc-admin h2,.cc-admin h3 { color: var(--forest); }
+.cc-admin h1 { font-size: clamp(2rem,4vw,2.8rem); margin-bottom: .75rem; }
+.cc-admin h2 { font-size: clamp(1.4rem,2.5vw,1.8rem); margin-bottom: 1rem; }
+.cc-admin h3 { font-size: 1.2rem; margin: 1.5rem 0 1rem; }
+.cc-admin a { color: var(--forest); text-underline-offset: 4px; }
+.cc-admin form { display: grid; gap: .8rem; max-width: 32rem; margin: 1.5rem 0; }
+.cc-admin input,.cc-admin select,.cc-admin button,.cc-admin textarea { font: inherit; min-height: 44px; max-width: 100%; min-width: 0; padding: .65rem .8rem; border: 1px solid #62685c; border-radius: 2px; color: var(--ink); }
+.cc-admin input,.cc-admin select,.cc-admin textarea { background: #faf7ef; }
+.cc-admin button { background: var(--forest); color: var(--ivory); cursor: pointer; }
+.cc-admin button:disabled { opacity: .65; cursor: not-allowed; }
+.cc-admin :focus-visible { outline: 3px solid var(--burgundy); outline-offset: 3px; }
+.cc-admin [role=alert] { color: var(--burgundy); }
+.cc-admin nav ul { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
+.cc-admin nav a { display: inline-flex; align-items: center; min-height: 44px; padding: .6rem .8rem; border: 1px solid var(--line); text-decoration: none; background: #faf7ef; }
+.cc-admin nav a:hover { border-color: var(--forest); }
+.cc-admin section { margin: 2rem 0; border-top: 1px solid var(--gold); padding-top: 1.5rem; }
+.cc-admin .cc-catalog-editor label,.cc-admin main form label { display: grid; gap: .4rem; }
+.cc-admin textarea { min-height: 6rem; resize: vertical; }
+.cc-admin fieldset { border: 1px solid var(--gold); padding: 1rem; display: grid; gap: .8rem; min-width: 0; }
+.cc-admin fieldset legend { font-family: var(--serif); color: var(--forest); padding: 0 .4rem; }
+.cc-admin fieldset label:has(input[type=checkbox]) { display: flex; align-items: center; gap: .6rem; min-height: 44px; }
+.cc-admin fieldset input[type=checkbox] { min-height: auto; width: 1.2rem; height: 1.2rem; padding: 0; flex-shrink: 0; accent-color: var(--forest); }
+.cc-admin section[aria-label='Product images'] { padding: 1rem; background: var(--ivory); border: 1px solid var(--gold); }
+.cc-admin .cc-catalog-editor button { margin: .25rem .5rem .25rem 0; }
+.cc-admin .cc-login { max-width: 32rem; }
+.cc-admin .cc-staff-entry { padding: 1rem 0; border-top: 1px solid var(--gold); }
+.cc-admin .cc-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
+.cc-admin .cc-page-heading h1 { margin: 0; }
+.cc-admin .cc-page-heading .eyebrow { display: block; margin-bottom: .5rem; }
+.cc-admin .cc-context { color: var(--muted); font-size: .9rem; margin: 1.25rem 0; }
+.cc-admin .cc-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 12px; margin: 0; }
+.cc-admin .cc-stats > div { display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 1px solid var(--line); background: #faf7ef; }
+.cc-admin .cc-stats dt { font-size: .85rem; color: var(--muted); }
+.cc-admin .cc-stats dd { font: 2rem var(--serif); color: var(--forest); margin: 0; }
+.cc-admin .cc-launch { border: 1px solid var(--gold); padding: 24px; background: #ede7d9; }
+.cc-admin .cc-blockers { padding-left: 1.2rem; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 28px; margin-block: 20px; }
+@media(max-width: 640px) {
+ .cc-admin { padding: 1rem; }
+ .cc-admin main { padding-top: 1.5rem; }
+ .cc-admin .cc-blockers { grid-template-columns: minmax(0,1fr); }
+ .cc-admin .cc-launch { padding: 20px 16px; }
+}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,it,vi} from 'vitest';
 import React from 'react';
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {MailSettingsForm} from '../../src/app/admin/mail/MailSettingsForm';
 import type {MailSettingsPublic} from '../../src/modules/mail/service';
 const initial:MailSettingsPublic={version:0,host:'smtp.example.com',port:587,tlsMode:'starttls',username:'operator',senderAddress:'sender@example.com',senderName:'Sender',hasPassword:false,deliveryConfirmedAt:null,keyAvailable:true};
@@ -90,4 +90,57 @@ it('never checks older saved settings if saving current edits fails',async()=>{
  await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/resource changed/i));
  expect(fetchMock).toHaveBeenCalledOnce();
  expect(fetchMock.mock.calls[0][0]).toBe('/api/admin/mail');
+});
+it('separates sender, test email and receipt steps and labels the code rather than an address',()=>{
+ render(React.createElement(MailSettingsForm,{initial:{...initial,hasPassword:true}}));
+ expect(screen.getByRole('region',{name:/1.*sender.*connection/i})).toBeTruthy();
+ const test=screen.getByRole('region',{name:/2.*test email/i});
+ expect(test.textContent).toMatch(/OWNER login mailbox/i);
+ expect(test.textContent).toMatch(/not.*SMTP sender/i);
+ const receipt=screen.getByRole('region',{name:/3.*confirm receipt/i});
+ const code=within(receipt).getByLabelText('12-character confirmation code') as HTMLInputElement;
+ expect(code.type).toBe('text');expect(code.maxLength).toBe(12);
+ expect(document.getElementById(code.getAttribute('aria-describedby')!)?.textContent).toMatch(/not an email address/i);
+ expect(within(receipt).getByRole('button',{name:'Confirm receipt'}).hasAttribute('disabled')).toBe(true);
+});
+it('keeps generic send failure in its action context without diagnosing credentials or missing settings',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue({ok:false,json:async()=>({error:{code:'CONFIGURATION',message:'Mail configuration is unavailable.'}})}));
+ render(React.createElement(MailSettingsForm,{initial:{...initial,hasPassword:true}}));
+ fireEvent.click(screen.getByRole('button',{name:'Send owner test'}));
+ const test=screen.getByRole('region',{name:/2.*test email/i});
+ await waitFor(()=>expect(within(test).getByRole('status').textContent).toMatch(/could not.*test email/i));
+ expect(within(test).getByRole('status').textContent).toMatch(/check.*mailbox.*spam.*before.*retry/i);
+ expect(within(test).getByRole('status').textContent).not.toMatch(/configuration is unavailable|wrong password|invalid credentials|not configured/i);
+});
+it('blocks saved-config delivery actions during unsaved edits and explains how to proceed',()=>{
+ render(React.createElement(MailSettingsForm,{initial:{...initial,hasPassword:true}}));
+ fireEvent.change(screen.getByLabelText('Sender display name'),{target:{value:'Unsaved sender'}});
+ fireEvent.change(screen.getByLabelText('12-character confirmation code'),{target:{value:'ABCDEFGHIJKL'}});
+ expect((screen.getByRole('button',{name:'Send owner test'}) as HTMLButtonElement).disabled).toBe(true);
+ expect((screen.getByRole('button',{name:'Confirm receipt'}) as HTMLButtonElement).disabled).toBe(true);
+ expect(screen.getAllByText(/save.*edits.*before/i).length).toBeGreaterThan(0);
+});
+it('submits only the 12-character code and keeps controls blocked until receipt status reloads',async()=>{
+ let reload!:(value:unknown)=>void;
+ const fetchMock=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({data:{confirmed:true}})}).mockImplementationOnce(()=>new Promise(resolve=>{reload=resolve;}));
+ vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(MailSettingsForm,{initial:{...initial,version:2,hasPassword:true}}));
+ const code=screen.getByLabelText('12-character confirmation code') as HTMLInputElement;
+ fireEvent.change(code,{target:{value:'abcdefghijkl'}});
+ fireEvent.click(screen.getByRole('button',{name:'Confirm receipt'}));
+ await waitFor(()=>expect(fetchMock).toHaveBeenCalledTimes(2));
+ expect(fetchMock.mock.calls[0]).toEqual(['/api/admin/mail/confirm',expect.objectContaining({method:'POST',body:JSON.stringify({challenge:'ABCDEFGHIJKL'})})]);
+ expect(screen.getByLabelText('SMTP host').matches(':disabled')).toBe(true);
+ reload({ok:true,json:async()=>({data:{...initial,version:2,hasPassword:true,deliveryConfirmedAt:'2026-01-01T00:00:00.000Z'}})});
+ await waitFor(()=>expect(screen.getByText(/Receipt confirmed at/)).toBeTruthy());
+ expect(code.value).toBe('');
+});
+it('does not describe a newer unconfirmed configuration as receipt-confirmed after reloading',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({data:{confirmed:true}})}).mockResolvedValueOnce({ok:true,json:async()=>({data:{...initial,version:3,hasPassword:true,deliveryConfirmedAt:null}})}));
+ render(React.createElement(MailSettingsForm,{initial:{...initial,version:2,hasPassword:true}}));
+ fireEvent.change(screen.getByLabelText('12-character confirmation code'),{target:{value:'ABCDEFGHIJKL'}});
+ fireEvent.click(screen.getByRole('button',{name:'Confirm receipt'}));
+ await waitFor(()=>expect(screen.getByRole('status').textContent).toMatch(/configuration.*changed.*refresh/i));
+ expect(screen.getByText('Delivery not confirmed.')).toBeTruthy();
+ expect(screen.getByRole('status').textContent).not.toMatch(/^Receipt confirmed\./);
 });
