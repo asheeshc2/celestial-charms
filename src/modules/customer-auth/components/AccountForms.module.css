@@ -19,7 +19,7 @@
 .links { margin-bottom: 24px; }
 .actions a,.links a,.back { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 4px; }
 .back { margin-top: 20px; }
-.feedback { padding: 14px 16px; margin: 20px 0 0; background: #e9e3d6; border-left: 3px solid var(--gold); color: var(--forest); overflow-wrap: anywhere; }
+.shell .feedback { padding: 14px 16px; margin: 20px 0 0; background: #e9e3d6; border-left: 3px solid var(--gold); color: var(--forest); overflow-wrap: anywhere; }
 .note { margin: 0; padding: 0 4px; color: var(--muted); font-size: .9rem; }
 .profile { display: grid; gap: 18px; }
 .profile p { margin: 0; }
