@@ -27,7 +27,8 @@ const eligible=(q:CatalogQuery)=>sql`EXISTS (SELECT 1 FROM product_variant v ${o
 function matchesOption(v:PublicVariant,q:CatalogQuery){return (!q.mode||v.mode===q.mode)&&(q.minPriceMinor===undefined||v.priceMinor!==null&&v.priceMinor>=q.minPriceMinor)&&(q.maxPriceMinor===undefined||v.priceMinor!==null&&v.priceMinor<=q.maxPriceMinor)&&(!q.availability||(v.availability.requestable?'available':'unavailable')===q.availability)}
 function conditions(q:CatalogQuery){
  const clauses=[eq(product.status,'PUBLISHED')];
- if(q.q?.trim())clauses.push(sql`(${product.name} LIKE ${likeLiteral(q.q.trim())} ESCAPE '!' OR ${product.description} LIKE ${likeLiteral(q.q.trim())} ESCAPE '!')`);
+ // Fold keyword operands only; retain literal escaping and case-sensitive identifiers.
+ if(q.q?.trim())clauses.push(sql`(LOWER(${product.name}) LIKE LOWER(${likeLiteral(q.q.trim())}) ESCAPE '!' OR LOWER(${product.description}) LIKE LOWER(${likeLiteral(q.q.trim())}) ESCAPE '!')`);
  if(q.categorySlug)clauses.push(exists(sql`(SELECT 1 FROM product_category pc JOIN category c ON c.id=pc.category_id WHERE pc.product_id=${product.id} AND c.slug=${q.categorySlug} AND c.status='PUBLISHED')`));
  if(q.collectionSlug)clauses.push(exists(sql`(SELECT 1 FROM product_collection pc JOIN collection c ON c.id=pc.collection_id WHERE pc.product_id=${product.id} AND c.slug=${q.collectionSlug} AND c.status='PUBLISHED')`));
  if(q.mode||q.minPriceMinor!==undefined||q.maxPriceMinor!==undefined||q.availability)clauses.push(eligible(q));
