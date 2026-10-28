@@ -14,11 +14,12 @@ export function rupeesToMinor(value:string):string{
 const rupees=(minor?:number)=>minor===undefined?'':(minor/100).toFixed(2);
 const modeLabels={READY_STOCK:'Ready stock',MADE_TO_ORDER:'Made to order',SOURCED_ON_REQUEST:'Sourced on request'};
 const sortLabels={featured:'Featured',newest:'Newest',price_asc:'Price: low to high',price_desc:'Price: high to low'};
-export function FilterPanel({query,action='/shop'}:{query:CatalogQuery;action?:string}){
+export function FilterPanel({query,action='/shop',routeScope}:{query:CatalogQuery;action?:string;routeScope?:{kind:'category'|'collection';slug:string}}){
  const minimum=useRef<HTMLInputElement>(null),maximum=useRef<HTMLInputElement>(null),minHidden=useRef<HTMLInputElement>(null),maxHidden=useRef<HTMLInputElement>(null);
  const [open,setOpen]=useState(false);
  const id=useId(),hydrated=useHydrated();
- const active=[query.q&&`“${query.q}”`,query.mode&&modeLabels[query.mode],query.availability&&(query.availability==='available'?'Available to request':'Unavailable'),query.minPriceMinor!==undefined&&`From ₹${rupees(query.minPriceMinor)}`,query.maxPriceMinor!==undefined&&`Up to ₹${rupees(query.maxPriceMinor)}`,query.sort!=='featured'&&sortLabels[query.sort]].filter(Boolean);
+ // Only the taxonomy represented by the route heading is implicit.
+ const active=[query.categorySlug&&!(routeScope?.kind==='category'&&routeScope.slug===query.categorySlug)&&`Category: ${query.categorySlug}`,query.collectionSlug&&!(routeScope?.kind==='collection'&&routeScope.slug===query.collectionSlug)&&`Collection: ${query.collectionSlug}`,query.q&&`“${query.q}”`,query.mode&&modeLabels[query.mode],query.availability&&(query.availability==='available'?'Available to request':'Unavailable'),query.minPriceMinor!==undefined&&`From ₹${rupees(query.minPriceMinor)}`,query.maxPriceMinor!==undefined&&`Up to ₹${rupees(query.maxPriceMinor)}`,query.sort!=='featured'&&sortLabels[query.sort]].filter(Boolean);
  return <div className={styles.filters}>
   <form id={`${id}-filters`} action={action} method="get" role="search" aria-label="Filter products" onSubmit={()=>{
    if(minHidden.current&&minimum.current)minHidden.current.value=rupeesToMinor(minimum.current.value);
