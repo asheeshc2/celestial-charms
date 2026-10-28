@@ -11,7 +11,7 @@ import { seedCatalog } from '../helpers/fixtures';
 
 // Synthetic, image-backed fixtures on the attested isolated DB, never the preview.
 const run = process.env.RETAIL_EVIDENCE_RUN === 'before' ? 'before' : 'after';
-const evidence = `.superpowers/sdd/2026-10-28-storefront-retail-refresh/visual/${run}`;
+const evidence = `.superpowers/sdd/2026-10-28-storefront-navigation-revamp/visual/${run}`;
 let db: AppDb;
 const mediaPaths: string[] = [];
 let detailRoute: string;
@@ -46,9 +46,9 @@ test.beforeAll(async () => {
   }
 });
 test.afterAll(async () => {
-  await resetTestDatabase(db);
-  await db.$client.end();
-  for (const file of mediaPaths) await rm(file, { force: true });
+  try { if (db) await resetTestDatabase(db); } finally {
+    try { if (db) await db.$client.end(); } finally { await Promise.all(mediaPaths.map(file => rm(file, { force: true }))); }
+  }
 });
 
 for (const width of [320, 390, 768, 1440]) {
@@ -74,7 +74,7 @@ for (const width of [320, 390, 768, 1440]) {
       });
       await mkdir(evidence, { recursive: true });
       const screenshot = `${evidence}/${name}-${width}.png`;
-      await page.screenshot({ path: screenshot, fullPage: true });
+      await page.screenshot({ caret: 'initial', path: screenshot, fullPage: true });
       results.push({ name, width, route: name === 'product' ? '/products/[synthetic]' : route, screenshot, ...metrics });
       await writeFile(`${evidence}/metrics-${width}.json`, JSON.stringify(results, null, 2));
       expect.soft(metrics.scrollWidth, `${name}: no horizontal overflow`).toBeLessThanOrEqual(metrics.usableWidth + 1);

@@ -14,7 +14,7 @@ it('names the mobile toggle for its state and Escape closes navigation and resto
  expect(screen.getByRole('button',{name:'Close navigation'})).toBe(toggle);
  const nav=screen.getByRole('navigation',{name:'Mobile navigation'});
  expect(toggle.getAttribute('aria-controls')).toBe(nav.id);
- const link=within(nav).getByRole('link',{name:'Cart'});link.focus();
+ const link=within(nav).getByRole('link',{name:'Shop all'});link.focus();
  fireEvent.keyDown(link,{key:'Escape'});
  expect(toggle.getAttribute('aria-expanded')).toBe('false');
  expect(document.activeElement).toBe(toggle);
@@ -24,7 +24,7 @@ it('names the mobile toggle for its state and Escape closes navigation and resto
 it('collapses navigation after following a mobile link',()=>{
  render(React.createElement(Header));
  const toggle=screen.getByRole('button',{name:'Open navigation'});fireEvent.click(toggle);
- const link=within(screen.getByRole('navigation',{name:'Mobile navigation'})).getByRole('link',{name:'Shop'});
+ const link=within(screen.getByRole('navigation',{name:'Mobile navigation'})).getByRole('link',{name:'Shop all'});
  link.addEventListener('click',event=>event.preventDefault());
  fireEvent.click(link);
  expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -39,18 +39,17 @@ it('discloses one filter form without losing active query or GET price conversio
  expect(screen.getByRole('button',{name:/hide filters/i})).toBe(toggle);
  expect(toggle.getAttribute('aria-expanded')).toBe('true');
  const form=screen.getByRole('search',{name:'Filter products'}) as HTMLFormElement;
- expect(toggle.getAttribute('aria-controls')).toBe(form.id);
+ expect(document.getElementById(toggle.getAttribute('aria-controls')!)?.hidden).toBe(false);
  expect(document.querySelectorAll('form')).toHaveLength(1);
- const search=within(form).getByRole('searchbox',{name:'Search pieces'}) as HTMLInputElement;
- fireEvent.change(search,{target:{value:'Moon stone'}});
+ expect(within(form).queryByRole('searchbox')).toBeNull();
  const minimum=within(form).getByLabelText('Minimum price (₹)');
  fireEvent.change(minimum,{target:{value:'13.25'}});
  fireEvent.click(toggle);fireEvent.click(toggle);
- expect(search.value).toBe('Moon stone');
+ expect(new FormData(form).get('q')).toBe('Moon');
  fireEvent.submit(form);
  expect(form.method).toBe('get');expect(new URL(form.action).pathname).toBe('/collections/moon');
  const values=new FormData(form);
- expect(Object.fromEntries(values)).toEqual({category:'ritual',collection:'moon',q:'Moon stone',mode:'READY_STOCK',availability:'available',minPriceMinor:'1325',maxPriceMinor:'99900',sort:'price_asc'});
+ expect(Object.fromEntries(values)).toEqual({category:'ritual',collection:'moon',q:'Moon',mode:'READY_STOCK',availability:'available',minPriceMinor:'1325',maxPriceMinor:'99900',sort:'price_asc'});
  const ids=Array.from(document.querySelectorAll('[id]'),element=>element.id);
  expect(new Set(ids).size).toBe(ids.length);
 });

@@ -27,13 +27,13 @@ test.afterAll(async()=>{await resetTestDatabase(db);await db.$client.end();});
 test('empty catalog and homepage are honest, accessible and responsive',async({page})=>{
  for(const width of [390,768,1280]){
   await page.setViewportSize({width,height:850});await page.goto('/');
-  await expect(page.getByRole('heading',{name:/For the magic you make/i})).toBeVisible();
-  await page.screenshot({path:`.superpowers/sdd/2026-10-13-celestial-charms-initial-store/home-${width}.png`,fullPage:true});
+  await expect(page.getByRole('heading',{name:/Crystals, candles/i})).toBeVisible();
+  await page.screenshot({ caret: 'initial',path:`.superpowers/sdd/2026-10-28-storefront-navigation-revamp/visual/catalog/home-${width}.png`,fullPage:true});
   await expect(page.getByText(/UPI at checkout/i)).toHaveCount(0);
   await expect(page.getByText(/design review/i)).toHaveCount(0);
-  await page.goto('/shop');await expect(page.getByRole('heading',{name:/Explore the collection/i})).toBeVisible();
-  await expect(page.getByText(/No pieces are published yet/i)).toBeVisible();
-  await page.screenshot({path:`.superpowers/sdd/2026-10-13-celestial-charms-initial-store/storefront-${width}.png`,fullPage:true});
+  await page.goto('/shop');await expect(page.getByRole('heading',{name:/Shop all pieces/i})).toBeVisible();
+  await expect(page.getByText(/New pieces are on their way/i)).toBeVisible();
+  await page.screenshot({ caret: 'initial',path:`.superpowers/sdd/2026-10-28-storefront-navigation-revamp/visual/catalog/storefront-${width}.png`,fullPage:true});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
   const result=await new AxeBuilder({page}).analyze();expect(result.violations).toEqual([]);
  }
@@ -48,7 +48,7 @@ test('published product navigates from filtered shop, draft and archive stay hid
 });
 test('published category 205 is reachable through public pagination',async({page})=>{
  await db.insert(category).values(Array.from({length:205},(_,i)=>({id:randomUUID(),name:`Synthetic ${String(i).padStart(3,'0')}`,slug:`category-${i}`,status:'PUBLISHED' as const})));
- await page.goto('/shop#categories');await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=2/);await expect(page.getByRole('link',{name:'Next categories'})).toHaveAttribute('href',/categoryPage=3/);await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=3/);
+ await page.goto('/shop#categories');await page.getByText('Browse all categories',{exact:true}).click();await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=2/);await expect(page.getByRole('link',{name:'Next categories'})).toHaveAttribute('href',/categoryPage=3/);await page.getByRole('link',{name:'Next categories'}).click();await expect(page).toHaveURL(/categoryPage=3/);
  await expect(page.getByRole('link',{name:'Synthetic 204'})).toBeVisible();await page.getByRole('link',{name:'Synthetic 204'}).click();
  await expect(page).toHaveURL(/\/categories\/category-204$/);
 });
@@ -63,7 +63,7 @@ test('published mixed options and two real synthetic images render at three widt
    for(const [route,name] of [['/','populated-home'],['/shop','populated-shop'],[`/products/${a.slug}`,'populated-detail']] as const){
     await page.goto(route);await expect(page.getByRole('img',{name:'Synthetic image 1'}).first()).toBeVisible();
     await page.getByRole('img',{name:'Synthetic image 1'}).first().evaluate(async image=>{if(!(image instanceof HTMLImageElement))throw new Error('Expected image');await image.decode();});
-    await page.screenshot({path:`.superpowers/sdd/2026-10-13-celestial-charms-initial-store/${name}-${width}.png`,fullPage:true});
+    await page.screenshot({ caret: 'initial',path:`.superpowers/sdd/2026-10-28-storefront-navigation-revamp/visual/catalog/${name}-${width}.png`,fullPage:true});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${name} at ${width}`).toBe(true);
     expect((await new AxeBuilder({page}).analyze()).violations).toEqual([]);
    }
@@ -106,9 +106,9 @@ test('rupee filter, published taxonomy metadata and terminal page links are safe
  const a=await seedCatalog(db,{status:'PUBLISHED',priceMinor:12550});
  const cat=randomUUID();await db.insert(category).values({id:cat,name:'Synthetic category',slug:'synthetic-category',description:'Synthetic category description',status:'PUBLISHED'});await db.insert(productCategory).values({productId:a.productId,categoryId:cat});
  const col=randomUUID();await db.insert(collection).values({id:col,name:'Synthetic collection',slug:'synthetic-collection',description:'Synthetic collection description',status:'PUBLISHED'});
- await page.goto('/shop');await page.getByLabel('Maximum price (₹)').fill('125.50');await page.getByRole('button',{name:'Apply filters'}).click();
+ await page.goto('/shop');await page.getByRole('button',{name:/Show filters/}).click();await page.getByLabel('Maximum price (₹)').fill('125.50');await page.getByRole('button',{name:'Apply filters'}).click();
  await expect(page).toHaveURL(/maxPriceMinor=12550/);await expect(page.getByRole('link',{name:/Synthetic test product/})).toBeVisible();
- await page.getByLabel('Maximum price (₹)').fill('125.505');await page.getByRole('button',{name:'Apply filters'}).click();await expect(page.getByRole('alert')).toContainText('Invalid filters');
+ await page.getByRole('button',{name:/Show filters/}).click();await page.getByLabel('Maximum price (₹)').fill('125.505');await page.getByRole('button',{name:'Apply filters'}).click();await expect(page.getByRole('alert')).toContainText('Invalid filters');
  await page.goto('/categories/synthetic-category');await expect(page.getByRole('heading',{level:1,name:'Synthetic category'})).toBeVisible();await expect(page).toHaveTitle(/Synthetic category/);await expect(page.getByText('Synthetic category description')).toBeVisible();
  await page.goto('/collections/synthetic-collection');await expect(page.getByRole('heading',{level:1,name:'Synthetic collection'})).toBeVisible();await expect(page).toHaveTitle(/Synthetic collection/);
  await page.goto(`/products/${a.slug}`);await expect(page).toHaveTitle(/Synthetic test product/);
@@ -119,17 +119,17 @@ test('mobile navigation, keyboard filters and gallery have reachable focus',asyn
  await seedCatalog(db,{status:'PUBLISHED'});await page.setViewportSize({width:390,height:850});await page.goto('/');
  const menu=page.getByRole('button',{name:'Open navigation'});
  await menu.click();await expect(page.getByRole('button',{name:'Close navigation'})).toHaveAttribute('aria-expanded','true');
- await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop',exact:true}).focus();
+ await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop all',exact:true}).focus();
  await page.keyboard.press('Escape');await expect(menu).toBeFocused();await expect(menu).toHaveAttribute('aria-expanded','false');
- await menu.click();await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop',exact:true}).click();
- await expect(page.getByLabel('Search pieces')).toBeHidden();
+ await menu.click();await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Shop all',exact:true}).click();
+ await expect(page.getByLabel('Minimum price (₹)')).toBeHidden();
  const filters=page.getByRole('button',{name:/Show filters/});await expect(filters).toHaveAttribute('aria-expanded','false');await filters.click();
- await page.getByLabel('Search pieces').fill('Synthetic');await page.getByRole('button',{name:'Apply filters'}).click();
+ await page.getByRole('searchbox',{name:'Search catalog'}).fill('Synthetic');await page.getByRole('button',{name:'Search',exact:true}).click();
  await expect(page.getByRole('link',{name:/Synthetic test product/})).toBeVisible();
  await expect(page.getByText(/Active filters:/)).toContainText('Synthetic');
- await expect(page.getByLabel('Search pieces')).toBeHidden();
- await page.getByRole('button',{name:/Show filters/}).click();await expect(page.getByLabel('Search pieces')).toHaveValue('Synthetic');
+ await expect(page.getByLabel('Minimum price (₹)')).toBeHidden();
+ await page.getByRole('button',{name:/Show filters/}).click();expect(await page.locator('form[aria-label="Filter products"] input[name=q]').inputValue()).toBe('Synthetic');await expect(page.getByLabel('Minimum price (₹)')).toBeVisible();
  await page.getByRole('button',{name:/Hide filters/}).click();
- await page.setViewportSize({width:1280,height:850});await expect(page.getByLabel('Search pieces')).toBeVisible();
+ await page.setViewportSize({width:1280,height:850});await expect(page.getByLabel('Minimum price (₹)')).toBeHidden();await page.getByRole('button',{name:/Show filters/}).click();await expect(page.getByLabel('Minimum price (₹)')).toBeVisible();
  await page.keyboard.press('Tab');expect(await page.evaluate(()=>document.activeElement?.tagName)).not.toBe('BODY');
 });

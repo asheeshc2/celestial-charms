@@ -38,7 +38,7 @@ test('new cart review and contact edits made during POST survive the older ackno
  try{
   await page.getByRole('button',{name:'Send order request'}).click();await sent;
   await page.evaluate(()=>{const frame=document.createElement('iframe');frame.setAttribute('data-cart-review','');frame.src='/cart';document.body.append(frame);});
-  const cart=page.frameLocator('iframe[data-cart-review]');await cart.getByLabel(`Quantity for ${item.variantId}`).fill('2');await cart.getByRole('button',{name:'Review cart'}).click();await cart.getByRole('button',{name:'Accept current review'}).click();
+  const cart=page.frameLocator('iframe[data-cart-review]');await cart.locator(`[id="qty-${item.variantId}"]`).fill('2');await cart.getByRole('button',{name:'Review cart'}).click();await cart.getByRole('button',{name:'Accept current review'}).click();
   await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem('celestial-charms-review'))).not.toBeNull();const newerToken=await page.evaluate(()=>sessionStorage.getItem('celestial-charms-review'));await page.getByLabel('Email').fill('newer@example.test');
   release();const [row]=await db.select().from(orderRequest);await expect(page.getByText(`Reference: ${row.reference}`)).toBeVisible();await expect(page).toHaveURL(/\/request$/);await expect(page.getByLabel('Email')).toHaveValue('newer@example.test');expect(await page.evaluate(()=>sessionStorage.getItem('celestial-charms-review'))).toBe(newerToken);expect(await page.evaluate(()=>localStorage.getItem('celestial-charms-cart'))).toContain('"quantity":2');await expect(page.getByRole('button',{name:'Send order request'})).toBeVisible();
  }finally{release();}

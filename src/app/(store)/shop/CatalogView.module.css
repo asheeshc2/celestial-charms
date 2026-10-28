@@ -1,0 +1,12 @@
+.catalog { padding-bottom: 40px; }
+.intro { padding: 16px 0 8px; }
+.intro nav { font-size: .75rem; color: var(--muted); }
+.intro h1 { margin: 12px 0; }
+.intro p { max-width: 720px; margin-bottom: 0; color: var(--muted); }
+.categoryLinks { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.categoryLinks a { min-height: 44px; display: flex; align-items: center; padding-block: 10px; text-underline-offset: 6px; font-size: .875rem; overflow-wrap: anywhere; max-width: 100%; }
+.categoryLinks a[aria-current] { font-weight: bold; text-decoration-thickness: 2px; }
+.directory { margin-bottom: 8px; }
+.directory summary { min-height: 44px; padding-block: 10px; cursor: pointer; font-size: .875rem; }
+.results { margin: 0 0 16px; font-size: .875rem; color: var(--muted); }
+@media(max-width:600px) { .intro { padding-block: 16px 8px; } .intro h1 { font-size: 2rem; margin: 8px 0; } .intro p { font-size: .875rem; } .categoryLinks { gap: 0 18px; } }

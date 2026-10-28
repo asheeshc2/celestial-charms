@@ -11,7 +11,7 @@ import { seedCatalog } from '../helpers/fixtures';
 import { seedStaff } from '../helpers/auth';
 
 // Only synthetic guarded E2E data. Never point this suite at the preview.
-const evidence = '.superpowers/sdd/2026-10-26-layout-cleanup/visual';
+const evidence = '.superpowers/sdd/2026-10-28-storefront-navigation-revamp/visual/layout';
 let db: AppDb;
 let imagePath: string | undefined;
 test.beforeAll(async () => { db = await getTestDb(); });
@@ -50,7 +50,7 @@ for (const width of [320, 390, 768, 1440]) {
       const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
       expect(axe.violations, `${name}: automated accessibility`).toEqual([]);
       await mkdir(evidence, { recursive: true });
-      await page.screenshot({ path: `${evidence}/${name}-${width}${zoom === 1 ? '' : '-csszoom2'}.png`, fullPage: true });
+      await page.screenshot({ caret: 'initial', path: `${evidence}/${name}-${width}${zoom === 1 ? '' : '-csszoom2'}.png`, fullPage: true });
       results.push({ name, width, zoom, horizontalOverflow: overflow, violations: axe.violations.map(v => v.id) });
       await writeFile(`${evidence}/layout-${width}.json`, JSON.stringify(results, null, 2));
     }
@@ -60,12 +60,12 @@ for (const width of [320, 390, 768, 1440]) {
       await capture(name);
     }
     await visit('/', 'home');
-    const announcement = page.getByText('Ritual materials & meaningful objects · India', { exact: true });
+    const announcement = page.getByText('Objects for everyday rituals · India', { exact: true });
     expect(await announcement.evaluate(element => element.getBoundingClientRect().height)).toBeLessThan(72);
     await visit('/shop', 'shop');
     if (width <= 760) {
       await page.getByRole('button', { name: /Show filters/ }).click();
-      await expect(page.getByLabel('Search pieces')).toBeVisible();
+      await expect(page.getByLabel('Minimum price (₹)')).toBeVisible();
       await capture('shop-filters-open');
       await page.getByRole('button', { name: /Hide filters/ }).click();
     }

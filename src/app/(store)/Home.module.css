@@ -1,0 +1,36 @@
+.hero { display: grid; grid-template-columns: .9fr 1.1fr; gap: 48px; align-items: center; padding-block: 32px; }
+.intro h1 { font-size: clamp(2rem,3.33vw,3rem); margin: 14px 0 18px; line-height: 1.12; }
+.intro > p { max-width: 410px; color: var(--muted); }
+.shopLink { display: inline-flex; gap: 36px; align-items: center; min-height: 48px; background: var(--forest); color: var(--ivory); padding: 12px 22px; text-decoration: none; }
+.intro .note { font-size: .8125rem; margin: 20px 0 0; }
+.spotlight { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; align-items: start; }
+.spotlightItem { display: block; text-decoration: none; min-width: 0; }
+.spotlightItem:nth-child(2) { margin-top: 32px; }
+.spotlightItem img { display: block; width: 100%; height: auto; aspect-ratio: 1/1.05; object-fit: cover; background: #e7dfcf; border-radius: 130px 130px 3px 3px; }
+.spotlightItem > span { display: flex; justify-content: space-between; gap: 12px; padding-block: 10px; font-size: .8125rem; }
+.categories { padding-block: 24px 36px; border-top: 1px solid var(--line); }
+.categories h2 { margin: 0; }
+.categoryGrid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 20px; }
+.categoryTile { display: block; text-decoration: none; min-width: 0; }
+.categoryTile img { display: block; width: 100%; height: auto; aspect-ratio: 1.7; object-fit: cover; object-position: center 42%; background: #e7dfcf; }
+.categoryName { display: flex; justify-content: space-between; gap: 10px; padding: 12px 0; font-size: 1rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.noImage { display: grid; place-items: center; aspect-ratio: 1.7; background: #e9e3d6; padding: 20px; font-family: var(--serif); }
+.featured { padding-block: 24px 48px; }
+.collections { padding-bottom: 40px; }
+.requestNote { background: var(--forest); color: var(--ivory); padding: 32px 0; }
+.requestNote > div { display: grid; grid-template-columns: 1fr 1.5fr auto; gap: 32px; align-items: center; }
+.requestNote h2,.requestNote p { margin: 0; }
+.requestNote p { font-size: .875rem; }
+.requestNote a { font-size: .875rem; }
+@media(max-width:900px) { .hero { gap: 24px; } .categoryGrid { gap: 16px; } .requestNote > div { grid-template-columns: 1fr; gap: 16px; } }
+@media(max-width:600px) {
+ .hero { grid-template-columns: minmax(0,1fr); gap: 24px; padding-block: 24px; }
+ .intro h1 { font-size: 2.125rem; }
+ .intro .note { margin-top: 14px; }
+ .spotlight { gap: 14px; }
+ .spotlightItem:nth-child(2) { margin-top: 16px; }
+ .spotlightItem img { aspect-ratio: 1.1; }
+ .categoryGrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .categoryName { font-size: .9375rem; }
+ .categories { padding-bottom: 24px; }
+}

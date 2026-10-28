@@ -20,11 +20,11 @@ test('keyboard navigation reaches shop filters and advances through request fiel
 await seedPolicy(db,'synthetic-policy');const item=await seedCatalog(db,{status:'PUBLISHED',quantity:5});
 await page.goto('/shop');await page.keyboard.press('Tab');await expect(page.getByRole('link',{name:'Skip to content'})).toBeFocused();
 await page.keyboard.press('Tab');await expect(page.getByRole('link',{name:'Celestial Charms home'})).toBeFocused();
-await page.keyboard.press('Tab');await expect(page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Shop'})).toBeFocused();
-const search=page.getByRole('search',{name:'Filter products'}).getByRole('searchbox',{name:'Search pieces'});
+await page.keyboard.press('Tab');await expect(page.getByRole('searchbox',{name:'Search catalog'})).toBeFocused();
+const search=page.getByRole('searchbox',{name:'Search catalog'});
 for(let index=0;index<8&&!(await search.evaluate(node=>node===document.activeElement));index++)await page.keyboard.press('Tab');
 await expect(search).toBeFocused();await page.keyboard.type('Synthetic');
-const apply=page.getByRole('button',{name:'Apply filters'});await apply.focus();await page.keyboard.press('Enter');await expect(page).toHaveURL(/q=Synthetic/);
+const apply=page.getByRole('button',{name:'Search',exact:true});await apply.focus();await page.keyboard.press('Enter');await expect(page).toHaveURL(/q=Synthetic/);
 await page.goto(`/products/${item.slug}`);await page.getByRole('button',{name:'Add to cart'}).click();await page.goto('/cart');await page.getByRole('button',{name:'Accept current review'}).click();await page.getByRole('link',{name:'Continue to order request'}).click();
 await page.getByLabel('Name').focus();await page.keyboard.type('Synthetic Buyer');await page.keyboard.press('Tab');await expect(page.getByLabel('Email')).toBeFocused();
 });
