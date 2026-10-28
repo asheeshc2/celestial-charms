@@ -1,19 +1,19 @@
 .header { background: var(--forest); color: var(--ivory); border-bottom: 1px solid #ffffff20; }
-.announcement { text-align: center; background: var(--deep); color: var(--gold); text-transform: uppercase; letter-spacing: .17em; font-size: .64rem; padding: 10px 5%; }
-.navRow { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 88px; position: relative; }
+.announcement { text-align: center; background: var(--deep); color: var(--gold); text-transform: uppercase; letter-spacing: .08em; font-size: .75rem; padding: 6px 16px; }
+.navRow { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 72px; position: relative; }
 .brand { display: flex; align-items: center; gap: 13px; text-decoration: none; min-width: 0; }
 .brand img { flex-shrink: 0; filter: invert(79%) sepia(14%) saturate(705%) hue-rotate(2deg) brightness(91%) contrast(88%); }
 .brand strong { font: normal 1.48rem var(--serif); }
-.brand small { display: block; letter-spacing: .22em; text-transform: uppercase; color: var(--gold); font-size: .49rem; margin-top: 5px; }
-.nav { display: flex; align-items: center; gap: 28px; }
-.nav a,.mobile a { text-decoration: none; font-size: .82rem; min-height: 44px; display: flex; align-items: center; }
+.brand small { display: block; letter-spacing: .14em; text-transform: uppercase; color: var(--gold); font-size: .625rem; margin-top: 5px; }
+.nav { display: flex; align-items: center; gap: 24px; }
+.nav a,.mobile a { text-decoration: none; font-size: .875rem; min-height: 44px; display: flex; align-items: center; }
 .nav a:hover,.mobile a:hover { color: var(--gold); }
 .mobile { display: none; flex-shrink: 0; }
 .mobile button { min-height: 44px; padding: 0 12px; border: 1px solid var(--gold); background: transparent; color: var(--ivory); }
 .mobile nav { position: absolute; z-index: 5; top: 100%; right: 0; background: var(--forest); display: grid; gap: 4px; padding: 12px; border: 1px solid var(--gold); width: min(250px,100%); box-shadow: 0 12px 24px #0e211c30; }
 .mobile a { padding: 9px 12px; }
 @media(max-width: 900px) {
- .navRow { min-height: 72px; gap: 12px; padding-block: 10px; }
+ .navRow { min-height: 68px; gap: 10px; padding-block: 8px; }
  .brand { gap: 9px; }
  .brand img { width: 40px; height: 40px; }
  .brand strong { font-size: 1.15rem; }
