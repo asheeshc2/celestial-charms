@@ -65,6 +65,50 @@ it('allows sign-in after an anonymous session response even when registration is
  expect(screen.getByRole('status').textContent).toBe('Signed in.');
 });
 
+it('explains account collection before submission and links to privacy details',async()=>{
+ vi.stubGlobal('fetch',vi.fn().mockResolvedValue(anonymous));
+ render(React.createElement(AccountForms,{registration:true}));
+ const form=await screen.findByRole('form',{name:'Create an account'});
+ expect(form.textContent).toMatch(/name, email and password/i);
+ expect(form.textContent).toMatch(/verification and recovery/i);
+ expect(form.textContent).toMatch(/session.*security/i);
+ expect(form.textContent).toMatch(/optional profile/i);
+ expect(form.textContent).toMatch(/no marketing/i);
+ expect(form.textContent).toMatch(/retention.*contact.*closure/i);
+ expect(within(form).getByRole('link',{name:'Privacy policy'}).getAttribute('href')).toBe('/policies/privacy');
+ const adult=within(form).getByRole('checkbox',{name:'I am 18 or over'}) as HTMLInputElement;
+ expect(adult.checked).toBe(false);expect(adult.required).toBe(true);
+});
+
+it('does not send registration without the adult self-declaration',async()=>{
+ const fetchMock=vi.fn().mockResolvedValue(anonymous);vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(AccountForms,{registration:true}));
+ const form=await screen.findByRole('form',{name:'Create an account'});
+ fireEvent.change(within(form).getByLabelText('Name'),{target:{value:'Shopper'}});
+ fireEvent.change(within(form).getByLabelText('Email'),{target:{value:'shopper@example.invalid'}});
+ fireEvent.change(within(form).getByLabelText('Password'),{target:{value:'synthetic-password-long'}});
+ fireEvent.submit(form);
+ expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it.each(['HTTP','network'])('retains registration input and declaration after %s failure',async failure=>{
+ const fetchMock=vi.fn().mockResolvedValueOnce(anonymous);
+ if(failure==='network')fetchMock.mockRejectedValueOnce(new Error('offline'));
+ else fetchMock.mockResolvedValueOnce({ok:false,status:503});
+ vi.stubGlobal('fetch',fetchMock);
+ render(React.createElement(AccountForms,{registration:true}));
+ const form=await screen.findByRole('form',{name:'Create an account'});
+ const name=within(form).getByLabelText('Name') as HTMLInputElement;
+ const email=within(form).getByLabelText('Email') as HTMLInputElement;
+ const password=within(form).getByLabelText('Password') as HTMLInputElement;
+ const adult=within(form).getByRole('checkbox',{name:'I am 18 or over'}) as HTMLInputElement;
+ fireEvent.change(name,{target:{value:'Shopper'}});fireEvent.change(email,{target:{value:'shopper@example.invalid'}});fireEvent.change(password,{target:{value:'synthetic-password-long'}});
+ fireEvent.click(adult);fireEvent.submit(form);
+ await waitFor(()=>expect(within(form).getByRole('status').textContent).toMatch(/unavailable|could not/i));
+ expect(name.value).toBe('Shopper');expect(email.value).toBe('shopper@example.invalid');expect(password.value).toBe('synthetic-password-long');expect(adult.checked).toBe(true);
+ expect(fetchMock.mock.calls[1]).toEqual(['/api/customer-auth/sign-up/email',expect.objectContaining({body:JSON.stringify({email:'shopper@example.invalid',password:'synthetic-password-long',name:'Shopper',adultConfirmed:true})})]);
+});
+
 it('groups account fields with safe POST fallbacks and password guidance',async()=>{
  vi.stubGlobal('fetch',vi.fn().mockResolvedValue(anonymous));
  render(React.createElement(AccountForms,{registration:true}));

@@ -8,7 +8,7 @@ import { PRIVATE_HEADERS,assertMutationOrigin,readPrivateJson,privateResult } fr
 import { assertProxyContract,hasProxyClientIp,CLIENT_IP_HEADER } from '../auth/proxy-contract';
 import { persistentAuthLimiter } from '../auth/rate-limit';
 import { createCustomerAuth,customerSender } from './config';
-import { canRegisterCustomers,type CustomerReleaseEnv } from './gates';
+import { canRegisterCustomers,canStartCustomerRegistration,type CustomerReleaseEnv } from './gates';
 import { getCustomerAuthRuntime } from './runtime';
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 const allowed=new Set(['sign-up/email','sign-in/email','sign-out','request-password-reset','reset-password','send-verification-email','verify-email']);
@@ -55,7 +55,8 @@ export async function handleCustomerAuth(request:Request,db?:AppDb,auth?:ReturnT
   if(assertProxyContract(process.env)&&!hasProxyClientIp(request.headers))return Response.json({error:{code:'SERVICE_UNAVAILABLE',message:'Authentication is temporarily unavailable.'}},{status:503,headers:PRIVATE_HEADERS});
   const runtime=(!db||!auth)?getCustomerAuthRuntime():null;
   const connection=db??runtime!.db,library=auth??runtime!.auth;
-  if(!await canRegisterCustomers(connection,env))return missing();
+  const gate=route==='sign-up/email'?canStartCustomerRegistration:canRegisterCustomers;
+  if(!await gate(connection,env))return missing();
   const origin=new URL(process.env.APP_URL!).origin;
   if(request.method==='GET'){
    const response=await library.handler(request);
@@ -77,8 +78,8 @@ export async function handleCustomerAuth(request:Request,db?:AppDb,auth?:ReturnT
    return generic();
   }
   if(route==='sign-up/email'){
-   if(typeof body.name!=='string'||body.name.trim().length<1||body.name.length>100||typeof body.password!=='string'||body.password.length<12||body.password.length>128||Object.keys(body).some(k=>!['email','name','password'].includes(k)))return invalid();
-   const response=await library.handler(new Request(request.url,{method:'POST',headers:request.headers,body:JSON.stringify(body)}));
+   if(typeof body.name!=='string'||body.name.trim().length<1||body.name.length>100||typeof body.password!=='string'||body.password.length<12||body.password.length>128||body.adultConfirmed!==true||Object.keys(body).some(k=>!['email','name','password','adultConfirmed'].includes(k)))return invalid();
+   const response=await library.handler(new Request(request.url,{method:'POST',headers:request.headers,body:JSON.stringify({name:body.name,email:body.email,password:body.password})}));
    if(response.status===200){try{await issue(connection,library,body.email as string,origin);}catch{console.error('Customer verification delivery failed; unverified customer may request another verification email.');}return generic();}
    return generic();
   }

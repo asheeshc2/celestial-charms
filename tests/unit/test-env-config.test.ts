@@ -29,6 +29,25 @@ writeFileSync(
 );
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+it.each(['vitest.unit.config.ts', 'vitest.integration.config.ts'])(
+  '%s does not autoload local environment files',
+  (entry) => {
+    writeFileSync(join(scratch, '.env.test.local'), Object.entries(inherited)
+      .filter(([key]) => ['TEST_PURPOSE', 'TEST_DATABASE_URL', 'E2E_DATABASE_URL', 'AUTH_SECRET', 'REVIEW_TOKEN_SECRET'].includes(key))
+      .map(([key, value]) => `${key}=${value}`).join('\n'));
+    writeFileSync(join(scratch, '.env.local'), 'VITE_PRIVATE_SENTINEL=synthetic-local-file\n');
+    const result = spawnSync(process.execPath, [
+      '--import', resolve('node_modules/tsx/dist/loader.mjs'), '--input-type=module', '-e',
+      `import config from ${JSON.stringify(join(root, entry))};
+       import { resolveConfig } from ${JSON.stringify(join(root, 'node_modules/vite/dist/node/index.js'))};
+       const resolved = await resolveConfig({...config, root: process.cwd(), configFile: false}, 'serve', 'test');
+       console.log(JSON.stringify({leaked: resolved.env.VITE_PRIVATE_SENTINEL ?? null}));`,
+    ], {cwd: scratch, env: inherited, encoding: 'utf8'});
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout.trim())).toEqual({leaked: null});
+  },
+);
+
 it.each(entries)(
   '%s rejects a missing explicit test file despite valid inherited keys',
   (entry) => {

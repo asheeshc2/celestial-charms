@@ -3,9 +3,10 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {eq} from 'drizzle-orm';
 import {getTestDb,resetTestDatabase} from '../helpers/db';
-import {smtpConfig,customerUser} from '../../src/db/schema';
+import {seedPolicy} from '../helpers/fixtures';
+import {smtpConfig,customerUser,contentPage} from '../../src/db/schema';
 import {encryptPassword} from '../../src/modules/mail/crypto';
-import {canRegisterCustomers} from '../../src/modules/customer-auth/gates';
+import {canStartCustomerRegistration} from '../../src/modules/customer-auth/gates';
 import type {AppDb} from '../../src/db/client';
 let db:AppDb;
 const file=process.env.CAPTURE_MAIL_FILE!;
@@ -17,18 +18,42 @@ function link(raw:string,kind:'verify'|'reset'){
  return match[0];
 }
 test.beforeAll(async()=>{db=await getTestDb();});
-test.beforeEach(async()=>{await resetTestDatabase(db);writeFileSync(file,'',{mode:0o600});await db.insert(smtpConfig).values({id:'primary',version:1,host:'capture.example.com',port:465,tlsMode:'implicit',username:'test',senderAddress:'sender@example.invalid',senderName:'Capture',passwordCiphertext:encryptPassword('fixture-only'),deliveryConfirmedAt:new Date()});});
+test.beforeEach(async()=>{await resetTestDatabase(db);writeFileSync(file,'',{mode:0o600});await seedPolicy(db,'signup-browser-v1');await db.insert(smtpConfig).values({id:'primary',version:1,host:'capture.example.com',port:465,tlsMode:'implicit',username:'test',senderAddress:'sender@example.invalid',senderName:'Capture',passwordCiphertext:encryptPassword('fixture-only'),deliveryConfirmedAt:new Date()});});
 test.afterAll(async()=>{await db.$client.end();});
+for(const failure of ['HTTP','network'])test(`registration retains entered fields after ${failure} failure`,async({page})=>{
+ await page.goto('/account');const form=page.getByRole('form',{name:'Create an account'});
+ await form.getByLabel('Name').fill('Browser Shopper');await form.getByLabel('Email').fill('retained@example.invalid');await form.getByLabel('Password').fill('synthetic-retained-password');
+ await form.getByRole('checkbox',{name:'I am 18 or over'}).check();
+ await page.route('**/api/customer-auth/sign-up/email',route=>failure==='HTTP'?route.fulfill({status:503,json:{error:'Unavailable'}}):route.abort());
+ await form.getByRole('button',{name:'Create account'}).click();
+ await expect(form.getByRole('status')).toContainText(failure==='HTTP'?'unavailable':'Could not complete');
+ await expect(form.getByLabel('Name')).toHaveValue('Browser Shopper');await expect(form.getByLabel('Email')).toHaveValue('retained@example.invalid');await expect(form.getByLabel('Password')).toHaveValue('synthetic-retained-password');await expect(form.getByRole('checkbox',{name:'I am 18 or over'})).toBeChecked();
+ expect(messages()).toHaveLength(0);expect(await db.select().from(customerUser)).toHaveLength(0);
+});
+test('withdrawn privacy hides only registration and preserves sign-in and recovery forms',async({page})=>{
+ await db.update(contentPage).set({status:'DRAFT'}).where(eq(contentPage.slug,'privacy'));
+ await page.goto('/account');await expect(page.getByRole('form',{name:'Sign in'})).toBeVisible();await expect(page.getByRole('form',{name:'Request a recovery link'})).toBeVisible();await expect(page.getByRole('form',{name:'Create an account'})).toHaveCount(0);
+});
 test('customer registers, verifies, signs in across reload, signs out, and recovers through captured SMTP',async({page})=>{
  const email=`browser-${randomBytes(5).toString('hex')}@example.invalid`;
  const original='initial-browser-password-long';const replacement='replacement-browser-password-long';
- expect(await canRegisterCustomers(db)).toBe(true);
+ expect(await canStartCustomerRegistration(db)).toBe(true);
  await page.goto('/account');
  await expect(page.getByRole('heading',{name:'Create an account'})).toBeVisible();
  const registration=page.getByRole('heading',{name:'Create an account'}).locator('..');
  await registration.getByLabel('Name').fill('Browser Shopper');
  await registration.getByLabel('Email').fill(email);
  await registration.getByLabel('Password').fill(original);
+ const privacy=registration.getByRole('link',{name:'Privacy policy'});
+ await expect(privacy).toHaveAttribute('href','/policies/privacy');
+ const policy=await page.request.get('/policies/privacy');expect(policy.status()).toBe(200);expect(await policy.text()).toContain('Synthetic test fixture. Not approved policy text.');
+ await expect(registration).toContainText('verification and recovery');
+ const adult=registration.getByRole('checkbox',{name:'I am 18 or over'});
+ await expect(adult).not.toBeChecked();await expect(adult).toHaveAttribute('required','');
+ await registration.getByRole('button',{name:'Create account'}).click();
+ expect(await adult.evaluate((input:HTMLInputElement)=>input.validity.valueMissing)).toBe(true);
+ expect(messages()).toHaveLength(0);expect(await db.select().from(customerUser)).toHaveLength(0);
+ await adult.check();
  await registration.getByRole('button',{name:'Create account'}).click();
  await expect(page.getByRole('status')).toContainText('check your email');
  await expect.poll(()=>messages().length).toBe(1);
@@ -38,6 +63,7 @@ test('customer registers, verifies, signs in across reload, signs out, and recov
  await page.goto(verifyLink);
  await page.getByRole('button',{name:'Verify email'}).click();
  await expect(page.getByRole('status')).toContainText('Email verified');
+ await db.update(contentPage).set({status:'DRAFT'}).where(eq(contentPage.slug,'privacy'));
  await page.goto('/account');
  const signin=page.getByRole('heading',{name:'Sign in',exact:true}).locator('..');
  await signin.getByLabel('Email').fill(email);

@@ -5,7 +5,7 @@ import styles from './AccountForms.module.css';
 
 type Action='sign-in/email'|'sign-up/email'|'sign-out'|'request-password-reset'|'verify-email'|'reset-password';
 const subscribe=()=>()=>{};
-async function submit(action:Action,body:Record<string,string>){
+async function submit(action:Action,body:Record<string,string|boolean>){
  const result=await fetch(`/api/customer-auth/${action}`,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
  return result.ok;
 }
@@ -15,6 +15,7 @@ export function AccountForms({registration}:{registration:boolean}){
  const [registrationEmail,setRegistrationEmail]=useState(''),[registrationPassword,setRegistrationPassword]=useState(''),[recoveryEmail,setRecoveryEmail]=useState('');
  const [signedIn,setSignedIn]=useState(false),[checkingSession,setCheckingSession]=useState(true),[sessionError,setSessionError]=useState<'unavailable'|'transient'|null>(null);
  const [busy,setBusy]=useState(false);
+ const [adultConfirmed,setAdultConfirmed]=useState(false);
  useEffect(()=>{
   let active=true;
   fetch('/api/customer-auth/get-session',{credentials:'same-origin',cache:'no-store'})
@@ -26,8 +27,8 @@ export function AccountForms({registration}:{registration:boolean}){
  },[]);
  const status=(action:Action)=>feedback?.action===action?<p className={styles.feedback} role="status" aria-live="polite">{feedback.text}</p>:null;
  async function run(event:FormEvent,action:'sign-in/email'|'sign-up/email'|'request-password-reset'){
-  event.preventDefault();if(busy)return;
-  const body:Record<string,string>=action==='sign-up/email'?{email:registrationEmail,password:registrationPassword,name}:action==='request-password-reset'?{email:recoveryEmail}:{email,password};
+  event.preventDefault();if(busy||(action==='sign-up/email'&&!adultConfirmed))return;
+  const body:Record<string,string|boolean>=action==='sign-up/email'?{email:registrationEmail,password:registrationPassword,name,adultConfirmed}:action==='request-password-reset'?{email:recoveryEmail}:{email,password};
   setBusy(true);setSessionError(null);
   setFeedback({action,text:action==='sign-in/email'?'Signing in…':action==='sign-up/email'?'Creating account…':'Requesting a recovery link…'});
   try{
@@ -73,10 +74,12 @@ export function AccountForms({registration}:{registration:boolean}){
     </form>
     {registration?<form className={styles.card} method="post" action="/account" aria-labelledby="registration-heading" aria-busy={busy} onSubmit={event=>void run(event,'sign-up/email')}>
      <h2 id="registration-heading">Create an account</h2><p>Verify your email before signing in.</p>
+     <p>We require your name, email and password to create your account. We use your email for verification and recovery, and session and security data to keep account access secure. You can add optional profile details later. No marketing messages are sent for creating an account. Read our <Link href="/policies/privacy">Privacy policy</Link> for retention, contact and account closure details.</p>
      <fieldset className={styles.fields} disabled={busy}>
       <div className={styles.field}><label htmlFor="account-name">Name</label><input id="account-name" autoComplete="name" value={name} onChange={event=>setName(event.target.value)} maxLength={100} required/></div>
       <div className={styles.field}><label htmlFor="registration-email">Email</label><input id="registration-email" type="email" value={registrationEmail} onChange={event=>setRegistrationEmail(event.target.value)} maxLength={255} autoComplete="email" required/></div>
       <div className={styles.field}><label htmlFor="registration-password">Password</label><input id="registration-password" type="password" value={registrationPassword} onChange={event=>setRegistrationPassword(event.target.value)} minLength={12} maxLength={128} autoComplete="new-password" aria-describedby="registration-password-help" required/><small id="registration-password-help">Use 12–128 characters for your password.</small></div>
+      <label className={styles.declaration}><input type="checkbox" required checked={adultConfirmed} onChange={event=>setAdultConfirmed(event.target.checked)}/>I am 18 or over</label>
       <button type="submit">Create account</button>
      </fieldset>{status('sign-up/email')}
     </form>:<p className={styles.note}>Registration is not available yet. You can still browse and send a guest request.</p>}

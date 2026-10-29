@@ -5,6 +5,7 @@ Object.assign(process.env, testEnv, {
   DATABASE_URL: testEnv.TEST_DATABASE_URL,
 });
 export default defineConfig({
+  envDir: false,
   test: {
     environment: 'node',
     include: ['tests/integration/**/*.test.ts'],
