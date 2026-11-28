@@ -1,0 +1,63 @@
+name: celestial-charms-development
+services:
+  mysql:
+    image: mysql:8.4.7@sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903
+    container_name: celestial-charms-development-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql-root
+      MYSQL_DATABASE: celestial_charms_development
+      MYSQL_USER: cc_dev
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql-dev
+    secrets: [mysql-root, mysql-dev]
+    volumes:
+      - development-db-data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3318:3306"
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_as_cs", "--default-time-zone=+00:00"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [app-private]
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    container_name: celestial-charms-development-web
+    restart: unless-stopped
+    env_file:
+      - ./.tools/runtime-development.env
+    environment:
+      NODE_ENV: development
+      HOSTNAME: 0.0.0.0
+      PORT: 3100
+      MEDIA_ROOT: /app/storage/media
+      PRIVATE_STAGING_ROOT: /app/storage/staging
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - development-media:/app/storage
+    ports:
+      - "127.0.0.1:3100:3100"
+    networks: [app-private]
+
+networks:
+  app-private:
+    driver: bridge
+
+volumes:
+  development-db-data:
+    external: true
+    name: celestial-charms-development-safe-copy-20261127
+  development-media:
+    name: celestial-charms-development-media
+
+secrets:
+  mysql-root:
+    file: ./.tools/secrets/mysql-root
+  mysql-dev:
+    file: ./.tools/secrets/mysql-dev
